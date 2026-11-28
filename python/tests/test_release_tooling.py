@@ -425,6 +425,12 @@ def job_section(content: str, name: str) -> str:
     return match.group("body")
 
 
+RELEASE_SOURCE_REF = (
+    "ref: ${{ github.event_name == 'workflow_dispatch' && "
+    "format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}"
+)
+
+
 def test_release_workflow_runs_cacheless_with_split_permissions() -> None:
     content = read_workflow("release-python.yml")
     assert_cacheless(content)
@@ -434,7 +440,9 @@ def test_release_workflow_runs_cacheless_with_split_permissions() -> None:
     github = job_section(content, "publish-github")
     assert "id-token: write" not in verify
     assert "contents: write" not in verify
-    assert "needs: verify" in platform_checks
+    assert RELEASE_SOURCE_REF in platform_checks
+    assert "needs:" not in platform_checks
+    assert "\nenv:\n  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}\n" in content
     assert re.findall(r'- os: (\S+)\n\s+python: "(\S+)"', platform_checks) == [
         ("ubuntu-24.04", "3.14"),
         ("macos-15", "3.11"),
@@ -524,7 +532,9 @@ def test_rust_release_workflow_publishes_verified_crate_with_split_permissions()
     )
     assert "id-token: write" not in verify
     assert "contents: write" not in verify
-    assert "needs: verify" in platform_checks
+    assert RELEASE_SOURCE_REF in platform_checks
+    assert "needs:" not in platform_checks
+    assert "\nenv:\n  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}\n" in content
     assert "runs-on: macos-15" in platform_checks
     assert "needs: [verify, platform-checks]" in crates
     assert "environment: crates-io" in crates

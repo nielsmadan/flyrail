@@ -160,7 +160,6 @@ jobs:
           include-hidden-files: true
 
   platform-checks:
-    needs: verify
     name: Python (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -182,7 +181,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.verify.outputs.release-commit }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
 
       - uses: actions/setup-python@v7.1.0
         with:
