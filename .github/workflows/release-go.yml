@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      - uses: nielsmadan/curtaincall@v2.0.1
+      - uses: nielsmadan/curtaincall@v2.1.0
 
       - uses: actions/setup-python@v7.1.0
         with:
@@ -212,7 +212,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      - uses: nielsmadan/curtaincall@v2.0.1
+      - uses: nielsmadan/curtaincall@v2.1.0
 
       - name: Revalidate trusted publication code
         env:
