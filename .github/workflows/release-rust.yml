@@ -133,7 +133,7 @@ jobs:
         run: |
           mkdir -p .cache/release/bundle/dist
           cp "rust/target/package/flyrail-${VERSION}.crate" .cache/release/bundle/dist/
-          uvx git-cliff@2.13.1 \
+          uvx git-cliff@2.13.1 --offline \
             --config rust/cliff.toml \
             --include-path "rust/**" \
             --include-path "rust-toolchain.toml" \

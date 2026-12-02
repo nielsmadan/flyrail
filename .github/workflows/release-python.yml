@@ -136,7 +136,7 @@ jobs:
         run: |
           mkdir -p .cache/release/bundle/dist
           cp python/dist/* .cache/release/bundle/dist/
-          uvx git-cliff@2.13.1 \
+          uvx git-cliff@2.13.1 --offline \
             --config python/cliff.toml \
             --include-path "python/**" \
             --include-path "spec/**" \

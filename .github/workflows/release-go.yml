@@ -178,7 +178,7 @@ jobs:
         working-directory: release-source
         run: |
           mkdir -p .cache/release/bundle
-          uvx git-cliff@2.13.1 \
+          uvx git-cliff@2.13.1 --offline \
             --config go/cliff.toml \
             --include-path "go/**" \
             --current --strip all \
