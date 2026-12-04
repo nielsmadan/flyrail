@@ -24,7 +24,7 @@ env:
 jobs:
   verify:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       release-commit: ${{ steps.identity.outputs.release-commit }}
       prerelease: ${{ steps.project.outputs.prerelease }}

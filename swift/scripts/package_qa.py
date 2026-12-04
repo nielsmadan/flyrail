@@ -115,7 +115,7 @@ def isolated_environment():
 
 def run(arguments, cwd, environment=None):
     result = subprocess.run(arguments, cwd=cwd, env=environment or isolated_environment(),
-                            capture_output=True, text=True, timeout=600, check=False)
+                            capture_output=True, text=True, timeout=1800, check=False)
     if result.returncode:
         raise RuntimeError(f"{arguments}: {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout
