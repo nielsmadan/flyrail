@@ -111,9 +111,13 @@ Tools, downloaded interpreters, dependency caches and temporary roots use the
 repository-root `.cache/`. Python reports, check-package installations and tool
 caches use `python/.cache/`; the environment uses `python/.venv/` and release
 artifacts use `python/dist/`. Scripts preserve HOME and tests use isolated targets.
-The root `lefthook.yml` configures `just check`; maintainers manage hook activation.
-Hooks run the unit tier only. Integration tests run on the nightly CI schedule, on
-workflow dispatch, and in full on every release.
+The root `lefthook.yml` runs `just check` before each commit; maintainers manage hook
+activation. Before each push it runs each component's release preflight through
+`curtains run` (so `curtains` must be on PATH), for the components whose CI path
+filter the pushed changes match; Go also reruns for Swift package changes, which its
+interop builds. `just release <component>` then skips checks the push already passed.
+Integration tests also run on the nightly CI schedule, on workflow dispatch, and in
+full on every release.
 
 The Flyrail wheel contains the library, typing marker and distribution metadata.
 Its source archive contains source, tests, the shared conformance fixtures, package

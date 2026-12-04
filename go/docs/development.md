@@ -51,8 +51,11 @@ python3 python/scripts/check.py sync
 
 `just check-integration` provides the same coverage CI runs nightly. The root
 `just check`, `just check-integration`, `just check-package` and
-`just audit-dependencies` include Go. Git hooks run the fast gate; the
-integration tier belongs in CI and before accepting a release.
+`just audit-dependencies` include Go. The pre-commit hook runs the fast gate; the
+pre-push hook runs each component's release preflight, Go's integration tier
+included, through `curtains run` for pushes touching that component, so
+`just release go` can skip checks the push already passed. The integration tier
+also runs in CI and before accepting a release.
 
 The fast tier runs fuzz targets on their seed corpora only. The shared
 conformance fixtures live in `../spec/fixtures`; the Justfile sets

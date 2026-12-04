@@ -11,6 +11,131 @@ pre-commit:
       run: CARGO_HOME=.cache/cargo-home cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
 
 pre-push:
+  piped: true
   commands:
-    check:
-      run: just check
+    python-check:
+      priority: 1
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+      run: curtains run -- just -f python/Justfile check
+    python-audit-dependencies:
+      priority: 2
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+      run: curtains run -- just -f python/Justfile audit-dependencies
+    rust-check:
+      priority: 3
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+      run: curtains run -- just -f rust/Justfile check
+    swift-check:
+      priority: 4
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "swift/**"
+        - "Package.swift"
+        - "Package.resolved"
+      run: curtains run -- just -f swift/Justfile check
+    swift-check-integration:
+      priority: 5
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "swift/**"
+        - "Package.swift"
+        - "Package.resolved"
+      run: curtains run -- just -f swift/Justfile check-integration
+    go-check:
+      priority: 6
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "go/**"
+        - "swift/**"
+        - "Package.swift"
+        - "Package.resolved"
+      run: curtains run -- just -f go/Justfile check
+    go-check-integration:
+      priority: 7
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "go/**"
+        - "swift/**"
+        - "Package.swift"
+        - "Package.resolved"
+      run: curtains run -- just -f go/Justfile check-integration
+    go-audit-dependencies:
+      priority: 8
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "go/**"
+        - "swift/**"
+        - "Package.swift"
+        - "Package.resolved"
+      run: curtains run -- just -f go/Justfile audit-dependencies
+    check-workflow:
+      priority: 9
+      run: curtains run -- just check-workflow
+    typescript-check:
+      priority: 10
+      glob:
+        - "spec/**"
+        - ".github/workflows/**"
+        - ".github/actions/**"
+        - "Justfile"
+        - "lefthook.yml"
+        - "python/**"
+        - "rust/**"
+        - "rust-toolchain.toml"
+        - "typescript/**"
+      run: just -f typescript/Justfile check

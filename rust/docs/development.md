@@ -25,8 +25,11 @@ real agent configuration.
 | `just test` | Run the complete workspace test suite. |
 
 The repository root also provides `just check`, `just check-integration`, and
-`just check-package` across all implementations. Git hooks run the fast gate;
-the complete integration suite belongs in CI and before accepting a release.
+`just check-package` across all implementations. The pre-commit hook runs the fast
+gate; the pre-push hook runs each component's release preflight through
+`curtains run` for pushes touching that component, so `just release <component>`
+can skip checks the push already passed. The complete integration suite also runs in
+CI and before accepting a release.
 
 ## Interop and runtime prerequisites
 
@@ -70,7 +73,9 @@ groups weekly Cargo updates under `/rust`, Python updates under `/python`, Go
 module updates under `/go`, Swift package updates at the root, and GitHub
 Actions updates separately. The root
 [lefthook](../../lefthook.yml) runs the shared fast gate and Rustfmt/Clippy checks
-without installing or activating anything itself.
+before each commit and each touched component's release preflight through
+`curtains run` (which must be on PATH) before each push, without installing or
+activating anything itself.
 
 The package QA script creates archives and vendored consumers below ignored cache
 directories. It reads the crate version from `Cargo.toml` and never publishes.
