@@ -513,9 +513,9 @@ def test_rust_release_workflow_publishes_verified_crate_with_split_permissions()
     assert "python rust/scripts/package_qa.py" in workflow_step(
         verify, "Verify extracted crate archives"
     )
-    assert "cargo publish -p flyrail --locked --dry-run" in workflow_step(
-        verify, "Package and dry-run publish"
-    )
+    package = workflow_step(verify, "Package and dry-run publish")
+    assert "cargo package -p flyrail --locked\n" in package
+    assert "cargo publish -p flyrail --locked --dry-run --no-verify" in package
     assert "id-token: write" not in verify
     assert "contents: write" not in verify
     assert RELEASE_SOURCE_REF in platform_checks

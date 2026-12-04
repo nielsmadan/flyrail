@@ -125,7 +125,8 @@ jobs:
         env:
           CARGO_HOME: ${{ github.workspace }}/release-source/.cache/cargo-home
         run: |
-          cargo publish -p flyrail --locked --dry-run
+          cargo package -p flyrail --locked
+          cargo publish -p flyrail --locked --dry-run --no-verify
           test -f "target/package/flyrail-${VERSION}.crate"
 
       - name: Assemble verified release bundle
