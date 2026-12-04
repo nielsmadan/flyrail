@@ -2,39 +2,25 @@
   "branch": "main",
   "initial_version": "0.1.0",
   "sign": true,
+  "changelog": "rust/CHANGELOG.md",
   "tag_prefix": "rust-v",
   "history_paths": ["rust", "rust-toolchain.toml"],
   "preflight": [
     ["just", "-f", "rust/Justfile", "check"],
     ["just", "check-workflow"]
   ],
-  "tools": ["git", "just", "cargo", "uvx"],
+  "tools": ["git", "just", "cargo"],
   "stages": [
     {
       "files": [
         "rust/Cargo.toml",
         "rust/examples/filesystem/Cargo.toml",
         "rust/examples/packaged/Cargo.toml",
-        "rust/Cargo.lock",
-        "rust/CHANGELOG.md"
+        "rust/Cargo.lock"
       ],
       "commands": [
         ["{python}", "rust/scripts/prepare_release.py", "{version}"],
-        ["just", "-f", "rust/Justfile", "lock"],
-        [
-          "uvx",
-          "git-cliff@2.13.1",
-          "--config",
-          "rust/cliff.toml",
-          "--include-path",
-          "rust/**",
-          "--include-path",
-          "rust-toolchain.toml",
-          "--tag",
-          "rust-v{version}",
-          "-o",
-          "rust/CHANGELOG.md"
-        ]
+        ["just", "-f", "rust/Justfile", "lock"]
       ],
       "checks": [["{python}", "rust/scripts/package_qa.py"]],
       "message": "chore: release Rust {version}"

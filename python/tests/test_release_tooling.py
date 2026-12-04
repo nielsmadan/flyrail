@@ -60,7 +60,6 @@ def test_release_config_prepares_and_checks_every_version_reference() -> None:
         "python/examples/filesystem/pyproject.toml",
         "python/examples/packaged/pyproject.toml",
         "python/uv.lock",
-        "python/CHANGELOG.md",
     ]
     assert stage["checks"] == [["just", "-f", "python/Justfile", "check-package"]]
     assert stage["commands"][0][0] == "{python}"
@@ -78,7 +77,6 @@ LANGUAGE_RELEASES = [
             "rust/examples/filesystem/Cargo.toml",
             "rust/examples/packaged/Cargo.toml",
             "rust/Cargo.lock",
-            "rust/CHANGELOG.md",
         ],
     ),
     (
@@ -90,12 +88,6 @@ LANGUAGE_RELEASES = [
     ),
     ("go", "go/v", "release-go.yml", ["go"], ["go/CHANGELOG.md"]),
 ]
-
-
-def include_paths(arguments: list[str]) -> list[str]:
-    return [
-        arguments[index + 1] for index, value in enumerate(arguments) if value == "--include-path"
-    ]
 
 
 @pytest.mark.parametrize(
@@ -114,32 +106,26 @@ def test_language_release_configs_scope_tags_history_and_changed_files(
 
 
 @pytest.mark.parametrize(
-    ("component", "prefix", "workflow_name", "paths", "files"), LANGUAGE_RELEASES
+    ("component", "workflow_name"),
+    [
+        ("python", "release-python.yml"),
+        ("rust", "release-rust.yml"),
+        ("swift", "release-swift.yml"),
+        ("go", "release-go.yml"),
+    ],
 )
-def test_every_changelog_command_uses_the_component_history(
-    component: str, prefix: str, workflow_name: str, paths: list[str], files: list[str]
+def test_release_notes_come_from_the_component_changelog(
+    component: str, workflow_name: str
 ) -> None:
-    expected = [f"{path}/**" if (REPOSITORY / path).is_dir() else path for path in paths]
-    [stage] = json.loads((REPOSITORY / component / "scripts" / "release.json").read_text())[
-        "stages"
-    ]
-    cliff = stage["commands"][-1]
-    assert cliff[cliff.index("--config") + 1] == f"{component}/cliff.toml"
-    assert cliff[cliff.index("--tag") + 1] == prefix + "{version}"
-    assert cliff[cliff.index("-o") + 1] == f"{component}/CHANGELOG.md"
-    assert include_paths(cliff) == expected
-    recipe = re.search(
-        rf"^changelog-{component}:\n    (?P<command>.+)$",
-        (REPOSITORY / "Justfile").read_text(),
-        re.MULTILINE,
-    )
-    assert recipe is not None
-    assert include_paths(recipe.group("command").replace('"', "").split()) == expected
-    notes = job_section((REPOSITORY / ".github/workflows" / workflow_name).read_text(), "verify")
-    assert re.findall(r'--include-path "([^"]+)"', notes) == expected
-    cliff_config = (REPOSITORY / component / "cliff.toml").read_text()
-    assert f'tag_pattern = "^{prefix}(' in cliff_config
-    assert f"Flyrail for {component.capitalize()}." in cliff_config
+    config = json.loads((REPOSITORY / component / "scripts" / "release.json").read_text())
+    assert config["changelog"] == f"{component}/CHANGELOG.md"
+    assert (REPOSITORY / config["changelog"]).read_text().startswith("# Changelog\n")
+    verify = job_section(read_workflow(workflow_name), "verify")
+    assert (
+        'curtains ci notes --directory "$GITHUB_WORKSPACE" \\\n'
+        f'            --config {component}/scripts/release.json "$RELEASE_TAG" \\\n'
+        "            > .cache/release/bundle/release-notes.md\n"
+    ) in verify
 
 
 def test_project_metadata_requires_pyflyrail_and_matching_version(tmp_path: Path) -> None:

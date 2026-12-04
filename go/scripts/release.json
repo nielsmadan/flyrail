@@ -2,6 +2,7 @@
   "branch": "main",
   "initial_version": "0.1.0",
   "sign": true,
+  "changelog": "go/CHANGELOG.md",
   "tag_prefix": "go/v",
   "history_paths": ["go"],
   "preflight": [
@@ -10,23 +11,12 @@
     ["just", "-f", "go/Justfile", "audit-dependencies"],
     ["just", "check-workflow"]
   ],
-  "tools": ["git", "just", "go", "cargo", "node", "bun", "uv", "uvx", "python/.venv/bin/python"],
+  "tools": ["git", "just", "go", "cargo", "node", "bun", "uv", "python/.venv/bin/python"],
   "stages": [
     {
       "files": ["go/CHANGELOG.md"],
       "commands": [
-        [
-          "uvx",
-          "git-cliff@2.13.1",
-          "--config",
-          "go/cliff.toml",
-          "--include-path",
-          "go/**",
-          "--tag",
-          "go/v{version}",
-          "-o",
-          "go/CHANGELOG.md"
-        ]
+        ["{python}", "python/scripts/release_workflow.py", "project-metadata", "{tag}", "go/go.mod"]
       ],
       "checks": [["just", "-f", "go/Justfile", "check-package"]],
       "message": "chore: release Go {version}"

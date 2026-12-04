@@ -181,20 +181,22 @@ just release go 0.2.0
 ```
 
 The dry run needs a clean, committed working tree and SSH access to the
-repository remote. Curtains considers commits touching `go/`, runs the Go
-`just check`, `just check-integration`, `just audit-dependencies` and the
-workflow validation, writes
-[`CHANGELOG.md`](../CHANGELOG.md) with git-cliff, runs package QA against the
-prepared version, then signs the commit and annotated tag and atomically pushes `main` with the tag.
-Creating a release commit or tag, pushing, and publishing need explicit
-authorization from the repository owner.
+repository remote. Curtains considers commits touching `go/`, runs the Go `just
+check`, `just check-integration`, `just audit-dependencies` and the workflow
+validation, checks the tag and the `go.mod` module path, adds the release's
+entry to the top of [`CHANGELOG.md`](../CHANGELOG.md) (`--dry-run` prints it;
+earlier entries are never rewritten), runs package QA against the prepared
+version, then signs the commit and annotated tag and atomically pushes `main`
+with the tag. Creating a release commit or tag, pushing, and publishing need
+explicit authorization from the repository owner.
 
 The workflow validates the annotated tag and `go.mod`, reruns the full fast and
-integration gates, govulncheck and package QA on macOS, and saves the verified release
-notes. A `contents: write` job then creates the "Flyrail for Go" GitHub release;
+integration gates, govulncheck and package QA on macOS, and saves the release
+notes: the version's changelog entry (`curtains ci notes`) plus a compare link.
+A `contents: write` job then creates the "Flyrail for Go" GitHub release;
 versions below 1.0 are marked pre-release. If publication fails after the tag is
-pushed, fix the workflow on `main` and rerun it from the Actions page with
-**Run workflow** on `main`, supplying the existing tag, or with the GitHub CLI:
+pushed, fix the workflow on `main` and rerun it from the Actions page with **Run
+workflow** on `main`, supplying the existing tag, or with the GitHub CLI:
 
 ```sh
 gh workflow run release-go.yml --ref main -f tag=go/v0.1.0

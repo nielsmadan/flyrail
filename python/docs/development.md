@@ -187,12 +187,13 @@ Before the first release, add a pending PyPI Trusted Publisher for project
 `release-python.yml`, with no environment. The release workflow requests a
 short-lived OIDC identity and stores no PyPI token.
 
-Releases use [`curtains`](https://github.com/nielsmadan/curtaincall); install it
-first with `brew install nielsmadan/tap/curtaincall`. Run releases from a clean,
-complete `main` checkout. Every historical `python-vX.Y.Z` tag must exist both
-locally and on origin and point to the same commit. Curtains never fetches: the
-fetched `origin/main` must be an ancestor of `HEAD`. The root recipe selects the
-nested policy in [`scripts/release.json`](../scripts/release.json) explicitly:
+Releases use [`curtains`](https://github.com/nielsmadan/curtaincall) 2.4 or
+later; install it first with `brew install nielsmadan/tap/curtaincall`. Run
+releases from a clean, complete `main` checkout. Every historical
+`python-vX.Y.Z` tag must exist both locally and on origin and point to the same
+commit. Curtains never fetches: the fetched `origin/main` must be an ancestor of
+`HEAD`. The root recipe selects the nested policy in
+[`scripts/release.json`](../scripts/release.json) explicitly:
 
 ```sh
 just release python --dry-run
@@ -206,23 +207,27 @@ version from conventional commit subjects, then runs the Python check,
 dependency audit and workflow validation. `--dry-run` reads local and origin
 state but skips the tool check and every policy command. After confirmation
 [`prepare_release.py`](../scripts/prepare_release.py) updates the project and
-example dependency versions, and the stage refreshes `uv.lock` and
-[`CHANGELOG.md`](../CHANGELOG.md). Curtains then creates one release commit,
-creates an annotated `python-vVERSION` tag and atomically pushes `main` with that
-tag. Package QA runs again against the prepared version before the release commit
-is created.
+example dependency versions, the stage refreshes `uv.lock`, and curtains adds
+the release's entry to the top of [`CHANGELOG.md`](../CHANGELOG.md) from the
+`feat`, `fix` and `perf` commits and breaking changes since the previous release
+(`--dry-run` prints it; earlier entries are never rewritten). Curtains then
+creates one release commit, creates an annotated `python-vVERSION` tag and
+atomically pushes `main` with that tag. Package QA runs again against the
+prepared version before the release commit is created.
 
-CI validates that the immutable tag belongs to `main` and matches the project version. A
-read-only job reruns all release gates except the coverage gate, which main's CI applies
-to the combined platforms, builds the sdist and then the wheel from it, runs
-`check-package` against those exact files (`FLYRAIL_PACKAGE_DIST`), and saves them as
-one verified artifact bundle. A separate OIDC-only job publishes the bundle to PyPI.
-Only after PyPI succeeds does a `contents: write` job create the GitHub Release and
-attach the same artifacts. Curtains prints the
-workflow and release locations; it does not require the GitHub CLI and does not
-wait for publication. Follow the printed workflow link to confirm it. The GitHub
-Release is marked as a pre-release while the project's Development Status
-classifier is Pre-Alpha, Alpha or Beta.
+CI validates that the immutable tag belongs to `main` and matches the project
+version. A read-only job reruns all release gates except the coverage gate,
+which main's CI applies to the combined platforms, builds the sdist and then the
+wheel from it, runs `check-package` against those exact files
+(`FLYRAIL_PACKAGE_DIST`), and saves them as one verified artifact bundle. A
+separate OIDC-only job publishes the bundle to PyPI. Only after PyPI succeeds
+does a `contents: write` job create the GitHub Release and attach the same
+artifacts. Its notes are the version's `CHANGELOG.md` entry as tagged (`curtains
+ci notes`) plus a compare link. Curtains prints the workflow and release
+locations; it does not require the GitHub CLI and does not wait for publication.
+Follow the printed workflow link to confirm it. The GitHub Release is marked as
+a pre-release while the project's Development Status classifier is Pre-Alpha,
+Alpha or Beta.
 
 If publication fails after the tag is pushed, fix the workflow on `main` and
 retry the existing tag from the workflow's Actions page with **Run workflow** on
@@ -236,19 +241,19 @@ gh workflow run release-python.yml --ref main -f tag=python-v0.1.0
 Implementations use independent ecosystem-aware tags: Python `python-vX.Y.Z`,
 Rust `rust-vX.Y.Z`, Swift `vX.Y.Z`, which SwiftPM reads as plain versions, and
 Go `go/vX.Y.Z`, which the Go module proxy reads for the module under `go/`. A
-future TypeScript implementation would use `typescript-vX.Y.Z`. See
-[Releasing Rust](../../rust/docs/development.md#releasing-rust) and
-[Releasing Swift](../../swift/README.md#releasing-swift), and
-[Releasing Go](../../go/docs/development.md#releasing-go).
-Each release workflow installs `curtains` with the pinned `nielsmadan/curtaincall`
-action, whose pin is the `curtains` version CI runs, and passes its language's
-policy to `curtains ci validate-tag`, `previous-tag` and `publish` with
-`--config`. The policy's tag prefix rejects a tag from another family, and
-publication never marks a release as GitHub's latest. A policy key added in a newer
-`curtains` needs that version on both sides, so update the local install and the
-action pin together.
-[`release_workflow.py`](../scripts/release_workflow.py) checks the tagged project
-version and pre-release state. Release tags are permanent, so protect `python-v*`, `rust-v*`,
-`go/v*` and `v*` with a GitHub tag ruleset that limits who can create them. A shared `spec/`
-change must pass every available implementation's conformance tests, but it does
-not force simultaneous registry publication.
+future TypeScript implementation would use `typescript-vX.Y.Z`. See [Releasing
+Rust](../../rust/docs/development.md#releasing-rust) and [Releasing
+Swift](../../swift/README.md#releasing-swift), and [Releasing
+Go](../../go/docs/development.md#releasing-go). Each release workflow installs
+`curtains` with the pinned `nielsmadan/curtaincall` action, whose pin is the
+`curtains` version CI runs, and passes its language's policy to `curtains ci
+validate-tag`, `notes` and `publish` with `--config`. The policy's tag prefix
+rejects a tag from another family, and publication never marks a release as
+GitHub's latest. A policy key added in a newer `curtains` needs that version on
+both sides, so update the local install and the action pin together.
+[`release_workflow.py`](../scripts/release_workflow.py) checks the tagged
+project version and pre-release state. Release tags are permanent, so protect
+`python-v*`, `rust-v*`, `go/v*` and `v*` with a GitHub tag ruleset that limits
+who can create them. A shared `spec/` change must pass every available
+implementation's conformance tests, but it does not force simultaneous registry
+publication.

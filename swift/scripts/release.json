@@ -2,6 +2,7 @@
   "branch": "main",
   "initial_version": "0.1.0",
   "sign": true,
+  "changelog": "swift/CHANGELOG.md",
   "tag_prefix": "v",
   "history_paths": ["swift", "Package.swift", "Package.resolved"],
   "preflight": [
@@ -9,27 +10,12 @@
     ["just", "-f", "swift/Justfile", "check-integration"],
     ["just", "check-workflow"]
   ],
-  "tools": ["git", "just", "swift", "cargo", "node", "bun", "uvx", "python/.venv/bin/python"],
+  "tools": ["git", "just", "swift", "cargo", "node", "bun", "python/.venv/bin/python"],
   "stages": [
     {
       "files": ["swift/CHANGELOG.md"],
       "commands": [
-        [
-          "uvx",
-          "git-cliff@2.13.1",
-          "--config",
-          "swift/cliff.toml",
-          "--include-path",
-          "swift/**",
-          "--include-path",
-          "Package.swift",
-          "--include-path",
-          "Package.resolved",
-          "--tag",
-          "v{version}",
-          "-o",
-          "swift/CHANGELOG.md"
-        ]
+        ["{python}", "python/scripts/release_workflow.py", "project-metadata", "{tag}", "Package.swift"]
       ],
       "checks": [["just", "-f", "swift/Justfile", "check-package"]],
       "message": "chore: release Swift {version}"

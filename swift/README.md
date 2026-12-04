@@ -82,13 +82,16 @@ environment, and have Rust, Node and Bun installed. Pushing the tag publishes th
 release to SwiftPM consumers immediately, so every gate runs before the push:
 curtains considers commits touching `swift/`, `Package.swift` or
 `Package.resolved`, runs Swift `just check`, `just check-integration` and the
-workflow validation, writes [`CHANGELOG.md`](CHANGELOG.md), reruns package QA
+workflow validation, checks `Package.swift`, adds the release's entry to the top of
+[`CHANGELOG.md`](CHANGELOG.md) (`--dry-run` prints it; earlier entries are never
+rewritten), reruns package QA
 against the release commit, then pushes `main` with the tag. Package QA builds a consumer against
 the extracted package and needs network access to resolve `swift-system`.
 
 [`release-swift.yml`](../.github/workflows/release-swift.yml) validates the tag,
 reruns the Swift, integration and package gates on macOS 26, and creates the
-"Flyrail for Swift" GitHub release. Releases below 1.0 are marked as
+"Flyrail for Swift" GitHub release, whose notes are the version's changelog entry
+(`curtains ci notes`) plus a compare link. Releases below 1.0 are marked as
 pre-releases. Retry a failed publication from the workflow's Actions page with
 **Run workflow** on `main`, supplying the existing tag, or with the GitHub CLI:
 

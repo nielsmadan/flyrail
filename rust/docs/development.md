@@ -94,20 +94,22 @@ just release rust 0.2.0
 Curtains considers commits touching `rust/` or `rust-toolchain.toml`, runs the
 Rust `just check` and the workflow validation, then
 [`prepare_release.py`](../scripts/prepare_release.py) sets the workspace version
-and the examples' `flyrail` requirements, `just lock` refreshes `Cargo.lock`, and
-git-cliff writes [`CHANGELOG.md`](../CHANGELOG.md). Package QA runs against the
-prepared version before curtains commits, tags and atomically pushes `main` with
-the tag.
+and the examples' `flyrail` requirements, `just lock` refreshes `Cargo.lock`,
+and curtains adds the release's entry to the top of
+[`CHANGELOG.md`](../CHANGELOG.md) (`--dry-run` prints it; earlier entries are
+never rewritten). Package QA runs against the prepared version before curtains
+commits, tags and atomically pushes `main` with the tag.
 
 The workflow validates the annotated tag and crate version, reruns formatting,
-Clippy, the full test suite with the Python differential, package QA and
-`cargo publish --dry-run` on Ubuntu, repeats Clippy and tests on macOS, and saves
-the verified `.crate`. The publish job runs in the `crates-io` environment,
-holds only `id-token: write`, skips an already published version, repackages the tagged source and requires it
-to be byte-identical to the verified crate, publishes, and then checks that
-crates.io serves the verified checksum. A `contents: write` job finally creates
-the "Flyrail for Rust" GitHub release with the crate attached. Releases below 1.0
-are marked as pre-releases.
+Clippy, the full test suite with the Python differential, package QA and `cargo
+publish --dry-run` on Ubuntu, repeats Clippy and tests on macOS, and saves the
+verified `.crate`. The publish job runs in the `crates-io` environment, holds
+only `id-token: write`, skips an already published version, repackages the
+tagged source and requires it to be byte-identical to the verified crate,
+publishes, and then checks that crates.io serves the verified checksum. A
+`contents: write` job finally creates the "Flyrail for Rust" GitHub release with
+the crate attached and the version's changelog entry (`curtains ci notes`) plus
+a compare link as notes. Releases below 1.0 are marked as pre-releases.
 
 Before the first release, create the `crates-io` environment under the
 repository's **Settings → Environments** and limit its deployment branches and
