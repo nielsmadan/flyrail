@@ -17,7 +17,7 @@ test-seams = []
 [dependencies]
 flyrail = { path = "../../rust" }
 napi = { version = "3.16.2", default-features = false, features = ["napi9"] }
-napi-derive = "3.7.1"
+napi-derive = "3.7.2"
 
 [build-dependencies]
 napi-build = "2.6.0"
