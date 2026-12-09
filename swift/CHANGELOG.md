@@ -3,6 +3,12 @@
 All notable user-facing changes to Flyrail for Swift. Package versions are independent from
 configuration bundle labels and shared format schema versions.
 
+## 0.2.1 - 2026-12-09
+
+### Fixes
+
+- Give swift package checks more time
+
 ## [0.2.0] - 2026-11-26
 
 
