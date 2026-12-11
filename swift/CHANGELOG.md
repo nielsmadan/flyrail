@@ -3,6 +3,10 @@
 All notable user-facing changes to Flyrail for Swift. Package versions are independent from
 configuration bundle labels and shared format schema versions.
 
+`curtains` writes each release's section from its commit messages when the release is cut.
+Don't edit this file by hand or add an `Unreleased` section; `curtains` refuses to release while
+one is present.
+
 ## 0.2.1 - 2026-12-09
 
 ### Fixes
