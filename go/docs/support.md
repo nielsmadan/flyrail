@@ -1,7 +1,7 @@
 # Supported platforms and limits
 
 The module supports macOS and Linux on amd64 and arm64 with Go 1.27 or later
-(CI pins 1.27.3). It builds without cgo. Windows is unsupported and is not an
+(CI pins 1.27.5). It builds without cgo. Windows is unsupported and is not an
 accepted CI platform.
 
 Bundle inputs can describe skills, instructions, MCP registrations, hooks, native

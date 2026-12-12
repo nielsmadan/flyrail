@@ -3,7 +3,7 @@
 [Tool setup](#tool-setup) · [Commands](#commands) · [Repository-local caches](#repository-local-caches) · [Linux runs](#linux-runs) · [Interop prerequisites](#interop-and-runtime-prerequisites) · [Package QA](#package-qa) · [CI](#ci-and-maintenance) · [Releasing Go](#releasing-go)
 
 Run commands from `go/`. The repository-root Justfile delegates to the same
-checks. Use the Go toolchain the Justfile selects, `go1.27.3`; the module is
+checks. Use the Go toolchain the Justfile selects, `go1.27.5`; the module is
 `github.com/nielsmadan/flyrail/go` with `go 1.27` in `go.mod`. Run Go only
 through `just`: the recipes set every environment variable the build needs, and
 a bare `go` call would write its caches outside the checkout. The few `go`
@@ -29,7 +29,7 @@ python3 python/scripts/check.py sync
 | `just check` | Generated-table and errno-text staleness, format check, `go vet`, golangci-lint for `GOOS=darwin` and `GOOS=linux`, builds and vets for darwin and linux on amd64 and arm64 with cgo off plus windows and freebsd, the short test tier, and the case-folding cross-check against Python. The git-hook gate. |
 | `just check-integration` | The fast gate, the state-vector check, the Python/Rust differential, transaction interop and native interop scripts, then `go test -race -count=1 -tags integration ./...`. |
 | `just check-package` | `go mod verify`, then package QA (below). |
-| `just check-linux` | The fast tier in a `golang:1.27.3` container. |
+| `just check-linux` | The fast tier in a `golang:1.27.5` container. |
 | `just check-linux-integration` | The race-enabled integration tier in the same container, with cgo on. |
 | `just generated-check` | The generated case-folding table and errno text are current. |
 | `just format-check` | Check formatting without rewriting files. |
@@ -89,7 +89,7 @@ The Justfile exports these variables, all pointing into the repository-root
 | `GOMODCACHE` | `.cache/go/mod` |
 | `GOCACHE` | `.cache/go/build` |
 | `GOFLAGS` | `-modcacherw` |
-| `GOTOOLCHAIN` | `go1.27.3+auto` |
+| `GOTOOLCHAIN` | `go1.27.5+auto` |
 | `GOLANGCI_LINT_CACHE` | `.cache/go/lint` |
 | `FLYRAIL_REQUIRE_FIXTURES` | `1` |
 
@@ -101,14 +101,14 @@ roots resolved through symlinks and never touch the real agent configuration.
 ## Linux runs
 
 `just check-linux` and `just check-linux-integration` need a running Docker
-daemon (any engine) and the `golang:1.27.3` image. They start the image with the
+daemon (any engine) and the `golang:1.27.5` image. They start the image with the
 repository mounted read-only, a non-root user, `GOTOOLCHAIN=local`, and
 container-local `HOME`, `GOCACHE`, `GOMODCACHE` and `TMPDIR` under `/tmp`. The
 fast run also checks the generated errno text against the container's live
 `os.strerror`, which is how glibc's wording differs from libSystem's.
 
 If your environment cannot pull with a credential helper, pull the public image
-once with `docker pull golang:1.27.3`.
+once with `docker pull golang:1.27.5`.
 
 ## Interop and runtime prerequisites
 
@@ -150,14 +150,14 @@ Go tests compare against Python and Rust, so changes to those run Go too.
 
 | Job | When | What |
 | --- | --- | --- |
-| `Go (os)` | Pushes, nightly, dispatch, and affected pull requests | Pins Go 1.27.3 with `GOTOOLCHAIN=local` and asserts the version, installs golangci-lint, then runs the generated-table check, formatting, `go vet`, lint, the cross-platform builds, `go test -short ./...`, the case-folding cross-check and govulncheck. |
+| `Go (os)` | Pushes, nightly, dispatch, and affected pull requests | Pins Go 1.27.5 with `GOTOOLCHAIN=local` and asserts the version, installs golangci-lint, then runs the generated-table check, formatting, `go vet`, lint, the cross-platform builds, `go test -short ./...`, the case-folding cross-check and govulncheck. |
 | `Go integration (os)` | Nightly schedule and dispatch | Provisions Python, uv, Rust, Node 24.21.0, Bun 1.4.2 and a pinned `just`, and asserts that Swift is available on the macOS runner, then runs the state-vector check, `go test -race -count=1 -tags integration ./...`, the three cross-language scripts, `go mod verify` and package QA. |
 
 Both jobs count toward `CI result`, which is the single required status check.
 CI runs the underlying commands directly, not through `just`, with the same
 `.cache/go` variables as the Justfile except `GOTOOLCHAIN: local`: setup-go
 installs the pinned toolchain and a step asserts its version, so CI never
-downloads one. The Justfile's `go1.27.3+auto` is for local runs only. Toolchain,
+downloads one. The Justfile's `go1.27.5+auto` is for local runs only. Toolchain,
 Node, npm, Bun and tool versions are pinned in CI and the Justfile. The GitHub
 Actions lockfile records the commits for workflow action tags.
 [Dependabot](../../.github/dependabot.yml) groups

@@ -626,7 +626,7 @@ def test_go_release_workflow_runs_go_gates_and_publishes_notes() -> None:
     assert '"$RELEASE_TAG" go/go.mod >> "$GITHUB_OUTPUT"' in workflow_step(
         verify, "Validate module metadata"
     )
-    assert 'go-version: "1.27.3"' in verify
+    assert 'go-version: "1.27.5"' in verify
     gates = "\n".join(
         workflow_step(verify, name)
         for name in ("Run full release gates", "Run integration gates", "Verify extracted module")

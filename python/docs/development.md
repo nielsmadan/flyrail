@@ -156,7 +156,7 @@ Pull requests listing 3000 or more files run every job, because the pull request
 files API stops there. The `CI result` job passes when every selected job passed
 or was skipped; make it the single required status check. The Swift job runs on
 macOS 26 with pinned SwiftFormat and SwiftLint and counts toward `CI result`.
-The Go job runs on Ubuntu 24.04 and macOS 26 with Go 1.27.3 and also counts, as does the
+The Go job runs on Ubuntu 24.04 and macOS 26 with Go 1.27.5 and also counts, as does the
 TypeScript job (Ubuntu 24.04 and macOS 26, Node 24.21.0, the Rust toolchain file).
 The integration matrix, the Swift integration job (macOS 26: differential and
 interop scripts, packaged hook runtime and package QA) and the Go integration

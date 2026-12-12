@@ -25,7 +25,7 @@ golangci-lint, the other-platform builds and the short test tier; it is the
 git-hook gate and must stay fast. `just check-integration` runs the
 race-enabled integration tier and the cross-language checks, `just check-package`
 verifies the module as a consumer sees it, and `just check-linux` runs the short
-tier in the `golang:1.27.3` container (`check-linux-integration` the full tier).
+tier in the `golang:1.27.5` container (`check-linux-integration` the full tier).
 `just format` formats Go code, `just lint` runs golangci-lint, and `just test`
 runs the whole suite. `just release go --dry-run` (from the repository root)
 previews a Go release; creating a release commit or tag, pushing, and

@@ -119,7 +119,7 @@ CONSUMER_SKILL = "---\nname: probe\ndescription: Probe the packaged Go module.\n
 def go_environment(offline=True):
     cache = ROOT / ".cache/go"
     environment = {key: value for key, value in os.environ.items() if not key.startswith("FLYRAIL_")}
-    environment.setdefault("GOTOOLCHAIN", "go1.27.3+auto")
+    environment.setdefault("GOTOOLCHAIN", "go1.27.5+auto")
     environment.setdefault("GOPATH", str(cache))
     environment.setdefault("GOMODCACHE", str(cache / "mod"))
     environment.setdefault("GOCACHE", str(cache / "build"))

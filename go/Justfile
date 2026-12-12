@@ -3,13 +3,13 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 root := clean(justfile_directory() + "/..")
 golangci_lint := root + "/.cache/tools/golangci-lint/golangci-lint"
 govulncheck := "golang.org/x/vuln/cmd/govulncheck@v1.9.0"
-linux_image := "golang:1.27.3"
+linux_image := "golang:1.27.5"
 
 export GOPATH := root + "/.cache/go"
 export GOMODCACHE := root + "/.cache/go/mod"
 export GOCACHE := root + "/.cache/go/build"
 export GOFLAGS := "-modcacherw"
-export GOTOOLCHAIN := "go1.27.3+auto"
+export GOTOOLCHAIN := "go1.27.5+auto"
 export GOLANGCI_LINT_CACHE := root + "/.cache/go/lint"
 export FLYRAIL_REQUIRE_FIXTURES := "1"
 

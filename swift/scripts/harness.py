@@ -69,7 +69,7 @@ def build_go_driver():
         ["go", "build", "-o", GO[0], "./internal/cmd/flyrail-interop"],
         env=ENV | {
             "GOPATH": str(cache), "GOMODCACHE": str(cache / "mod"), "GOCACHE": str(cache / "build"),
-            "GOFLAGS": "-modcacherw", "GOTOOLCHAIN": ENV.get("GOTOOLCHAIN", "go1.27.3+auto"),
+            "GOFLAGS": "-modcacherw", "GOTOOLCHAIN": ENV.get("GOTOOLCHAIN", "go1.27.5+auto"),
         },
         cwd=ROOT / "go", check=True, timeout=600,
     )
