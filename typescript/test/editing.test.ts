@@ -164,7 +164,7 @@ describe('editDocument', () => {
   });
 
   test('inputs of the wrong class throw ValueError', () => {
-    expect(() => editDocument(null, [{} as DocumentRequest])).toThrow(ValueError);
+    expect(() => editDocument(null, [{} as unknown as DocumentRequest])).toThrow(ValueError);
   });
 
   test('byte accessors return copies', () => {

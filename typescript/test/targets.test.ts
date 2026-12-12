@@ -54,6 +54,6 @@ describe('targets', () => {
     expect(Target.project('codex', '/a').equals(Target.project('codex', '/a'))).toBe(true);
     expect(Target.project('codex', '/a').equals(Target.project('codex', '/b'))).toBe(false);
     expect(Target.project('codex', '/a').equals(Target.project('claude', '/a'))).toBe(false);
-    expect(Target.project('codex', '/a').equals({} as Target)).toBe(false);
+    expect(Target.project('codex', '/a').equals({} as unknown as Target)).toBe(false);
   });
 });

@@ -98,7 +98,7 @@ describe('translateNativeError', () => {
     },
   );
 
-  test.each([
+  test.each<[FlyrailError, string]>([
     [new ValueError('x'), 'ValueError'],
     [new BundleError('invalid', 'x'), 'BundleError'],
     [new TargetError('busy', 'x', '/tmp', 16), 'TargetError'],

@@ -72,7 +72,11 @@ describe('authority', () => {
 
 describe('claims with structurally typed inputs', () => {
   test('a plain section selector object dispatches on its kind', () => {
-    const claim = new Claim('section', { kind: 'section', start: '<!-- a -->', end: '<!-- b -->' });
+    const claim = new Claim('section', {
+      kind: 'section',
+      start: '<!-- a -->',
+      end: '<!-- b -->',
+    } as unknown as SectionBoundaries);
     expect(claim.selector).toBeInstanceOf(SectionBoundaries);
     expect((claim.selector as SectionBoundaries).end).toBe('<!-- b -->');
   });
@@ -93,6 +97,7 @@ describe('claims with structurally typed inputs', () => {
 
   test('a plain object is not an authority', () => {
     const claim = new Claim('file', WHOLE);
-    expect(() => claim.identity({ destination: '/x' })).toThrow(ValueError);
+    const plain: unknown = { destination: '/x' };
+    expect(() => claim.identity(plain as ResourceAuthority)).toThrow(ValueError);
   });
 });

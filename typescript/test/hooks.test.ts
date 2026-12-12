@@ -72,7 +72,7 @@ describe('hook JSON', () => {
 
   test('rejects a non-bigint integer and a foreign member', () => {
     expect(() => HookJson.integer(1 as unknown as bigint)).toThrow(ValueError);
-    expect(() => HookJson.array([{} as HookJson])).toThrow(ValueError);
+    expect(() => HookJson.array([{} as unknown as HookJson])).toThrow(ValueError);
   });
 
   test('accepts JSON at the input limit and refuses one byte more', () => {
@@ -205,6 +205,6 @@ describe('hook handler and config', () => {
   });
 
   test('a config rejects a foreign handler', () => {
-    expect(() => new HookConfig('claude', [{} as HookHandler])).toThrow(ValueError);
+    expect(() => new HookConfig('claude', [{} as unknown as HookHandler])).toThrow(ValueError);
   });
 });
