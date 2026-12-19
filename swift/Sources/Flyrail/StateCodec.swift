@@ -15,9 +15,11 @@ package enum StateCodec {
     ) throws -> T {
         let raw = try parse(data, limits: limits)
         let result = try T.fromState(raw)
-        guard try stateCanonicalEqual(result.stateRecord(), normalizedNumbers(raw)) else {
+        let canonical = try result.stateRecord()
+        guard try stateCanonicalEqual(canonical, normalizedNumbers(raw)) else {
             throw FlyrailValueError("state record is not canonical")
         }
+        try requireLoadoutBytes(raw, input: data) { try encodeRecord(canonical, limits: limits) }
         return result
     }
 
@@ -27,33 +29,48 @@ package enum StateCodec {
         guard try stateCanonicalEqual(canonical, normalizedNumbers(raw)) else {
             throw FlyrailValueError("state record is not canonical")
         }
-        return try encodeRecord(canonical, limits: limits)
+        let encoded = try encodeRecord(canonical, limits: limits)
+        try requireLoadoutBytes(raw, input: data) { encoded }
+        return encoded
     }
 
     package static func decodeMetadata<T: StateCodable>(
-        _ data: Data, as _: T.Type, tag: String, limits: JSONLimits = .default,
+        _ data: Data, as _: T.Type, tag: String, alternateTag: String? = nil, limits: JSONLimits = .default,
     ) throws -> T {
         let raw = try parse(data, limits: limits)
         let canonical = try canonicalRecord(raw)
         guard try stateCanonicalEqual(canonical, normalizedNumbers(raw)) else {
             throw FlyrailValueError("state record is not canonical")
         }
-        guard case let .object(items) = raw,
-              items.contains(where: { $0.0 == "type" && $0.1 == .string(tag) })
-        else {
+        guard let actualTag = stateRecordTag(raw), actualTag == tag || actualTag == alternateTag else {
             throw FlyrailValueError("metadata record has the wrong type")
         }
+        try requireLoadoutBytes(raw, input: data) { try encodeRecord(canonical, limits: limits) }
         return try T.fromState(raw)
     }
 
+    package static func recordTag(_ data: Data) -> String? {
+        (try? parseJSON(data, limits: .default)).flatMap(stateRecordTag)
+    }
+
+    private static func requireLoadoutBytes(_ record: JSONValue, input: Data, canonical: () throws -> Data) throws {
+        if stateRecordTag(record) == "LoadoutIndex", try canonical() != input {
+            throw FlyrailValueError("state record is not canonical")
+        }
+    }
+
     private static func parse(_ data: Data, limits: JSONLimits) throws -> JSONValue {
+        let raw = try parseJSON(data, limits: limits)
+        try validateScalars(raw)
+        return raw
+    }
+
+    private static func parseJSON(_ data: Data, limits: JSONLimits) throws -> JSONValue {
         guard data.count <= limits.maximumInputBytes else {
             throw FlyrailValueError("JSON input exceeds the byte limit")
         }
         let input = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
-        let raw = try JSONParser.parse(input, limits: limits)
-        try validateScalars(raw)
-        return raw
+        return try JSONParser.parse(input, limits: limits)
     }
 
     package static func encodeRecord(_ record: JSONValue, limits: JSONLimits = .default) throws -> Data {
@@ -290,6 +307,8 @@ package enum StateCodec {
         "Receipt": decoder(Receipt.self),
         "Generation": decoder(Generation.self),
         "Index": decoder(Index.self),
+        "LoadoutIndex": decoder(LoadoutIndex.self),
+        "LoadoutActivationPhase": decoder(LoadoutActivationPhase.self),
         "Journal": decoder(Journal.self),
         "Preparation": decoder(Preparation.self),
     ]

@@ -115,3 +115,5 @@ and unsupported route declarations. See the [shared specification](../../spec/lo
 
 Copilot is outside the Loadout harness set. Source coverage and shared-manifest
 approval are checked during [planning](lifecycle.md#global-loadout-source-lifecycle).
+The [host confirmation flow](lifecycle.md#global-loadout-source-lifecycle) keeps
+superseded owned runtime revisions available across source edits and removal.

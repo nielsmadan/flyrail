@@ -1,12 +1,12 @@
 use crate::cancel::{CancelToken, run_cancellable};
-use crate::convert::{ValueTree, duration_ms};
+use crate::convert::{ValueTree, absolute_path, duration_ms};
 use crate::errors::{BindingError, BindingResult, tagged};
 use crate::guard::on_large_stack;
 use crate::pool::spawn_promise;
 use crate::stores::NativeStateStore;
 use flyrail::{
-    Index, Journal, Preparation, Receipt, ResourceRef, StateStore, StoreError, ValueError, decode,
-    encode,
+    Index, Journal, LoadoutIndex, Preparation, Receipt, ResourceRef, StateStore, StoreError,
+    ValueError, decode, encode, set_interop_test_barrier, set_interop_test_cas_fault,
 };
 use napi::bindgen_prelude::{Object, PromiseRaw, Uint8Array, Unknown};
 use napi::{Env, JsValue};
@@ -242,9 +242,54 @@ pub fn internal_hold_lock<'env>(
     )
 }
 
+#[napi(
+    js_name = "internalSetTransactionBarrier",
+    catch_unwind,
+    ts_return_type = "NativeResult<undefined>"
+)]
+pub fn internal_set_transaction_barrier(
+    env: &Env,
+    boundary: String,
+    ready: String,
+    release: String,
+    timeout_ms: f64,
+) -> napi::Result<Object<'_>> {
+    tagged(
+        env,
+        (|| {
+            set_interop_test_barrier(
+                boundary,
+                absolute_path(&ready)?,
+                absolute_path(&release)?,
+                duration_ms(timeout_ms)?,
+            )
+            .map_err(BindingError::Native)
+        })(),
+    )
+}
+
+#[napi(
+    js_name = "internalSetCasFault",
+    catch_unwind,
+    ts_return_type = "NativeResult<undefined>"
+)]
+pub fn internal_set_cas_fault(
+    env: &Env,
+    prefix: String,
+    suffix: String,
+    successful_calls: u32,
+) -> napi::Result<Object<'_>> {
+    tagged(
+        env,
+        set_interop_test_cas_fault(prefix, suffix, successful_calls as usize)
+            .map_err(BindingError::Native),
+    )
+}
+
 fn canonical_state(state_type: &str, input: &[u8]) -> BindingResult<Vec<u8>> {
     let canonical = match state_type {
         "Index" => decode::<Index>(input).map(|record| encode(&record)),
+        "LoadoutIndex" => decode::<LoadoutIndex>(input).map(|record| encode(&record)),
         "Journal" => decode::<Journal>(input).map(|record| encode(&record)),
         "Preparation" => decode::<Preparation>(input).map(|record| encode(&record)),
         "Receipt" => decode::<Receipt>(input).map(|record| encode(&record)),

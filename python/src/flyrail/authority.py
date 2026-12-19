@@ -206,6 +206,9 @@ class Claim:
         raise AssertionError("validated claim selectors disagree")
 
     def identity(self, authority: ResourceAuthority) -> str:
+        return self._identity(authority.destination)
+
+    def _identity(self, destination: Path) -> str:
         selected: object = self.selector
         if isinstance(self.selector, SectionBoundaries):
             selected = [self.selector.start, self.selector.end]
@@ -216,7 +219,7 @@ class Claim:
                 else ["member", list(part.key), semantic_record(part.identity)]
                 for part in self.selector.parts
             ]
-        record = [authority.destination.as_posix(), str(self.kind), selected]
+        record = [destination.as_posix(), str(self.kind), selected]
         return hashlib.sha256(
             b"flyrail-claim-v1\0" + semantic_bytes(freeze_value(record))
         ).hexdigest()

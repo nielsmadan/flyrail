@@ -557,6 +557,13 @@ type index struct {
 	pending       *generation
 	previous      *generation
 	residual      []ResourceRef
+	activation    *loadoutIndex
+}
+
+type loadoutIndex struct {
+	id       string
+	phase    LoadoutActivationPhase
+	retained []membership
 }
 
 func newIndex(bundleID, contextDigest string, current, pending, previous *generation, residual []ResourceRef, schemaVersion int64) (index, error) {
@@ -589,7 +596,11 @@ func newIndex(bundleID, contextDigest string, current, pending, previous *genera
 	return result, nil
 }
 
-func (x index) resources() []ResourceRef {
+func (x index) incomplete() bool {
+	return x.pending != nil || x.previous != nil || len(x.residual) != 0
+}
+
+func (x index) sourceResources() []ResourceRef {
 	references := slices.Clone(x.residual)
 	seen := func(reference ResourceRef) bool {
 		return slices.ContainsFunc(references, func(other ResourceRef) bool { return resourceRefsEqual(other, reference) })
@@ -608,6 +619,74 @@ func (x index) resources() []ResourceRef {
 		return strings.Compare(posixPath(a.Destination), posixPath(b.Destination))
 	})
 	return references
+}
+
+func (x index) resources() []ResourceRef {
+	refs := x.sourceResources()
+	if x.activation == nil {
+		return refs
+	}
+	seen := make(map[string]bool, len(refs)+len(x.activation.retained))
+	for _, ref := range refs {
+		seen[refKey(ref)] = true
+	}
+	for _, member := range x.activation.retained {
+		if !seen[refKey(member.resource)] {
+			refs = append(refs, member.resource)
+		}
+	}
+	return destinationOrder(refs)
+}
+
+func (x index) withActivation(id string, phase LoadoutActivationPhase, retained []membership) (index, error) {
+	if err := checkHexadecimal(id, 32); err != nil {
+		return index{}, err
+	}
+	switch phase {
+	case LoadoutActivationPending:
+	case LoadoutActivationCleanupPending, LoadoutActivationConfirmed:
+		if x.incomplete() {
+			return index{}, newValueError("Loadout cleanup requires settled source state")
+		}
+	default:
+		return index{}, newValueError("invalid persisted Loadout activation phase")
+	}
+	if phase == LoadoutActivationConfirmed && len(retained) != 0 {
+		return index{}, newValueError("confirmed Loadout index has retained claims")
+	}
+	seen := make(map[string]bool)
+	copied := make([]membership, 0, len(retained))
+	last := ""
+	for _, member := range retained {
+		destination := posixPath(member.resource.Destination)
+		if destination <= last {
+			return index{}, newValueError("retained destinations must be unique and ordered")
+		}
+		last = destination
+		if len(member.claimIDs) == 0 || !slices.IsSorted(member.claimIDs) {
+			return index{}, newValueError("retained claims must be nonempty and ordered")
+		}
+		for _, claimID := range member.claimIDs {
+			if err := checkHexadecimal(claimID, 64); err != nil {
+				return index{}, err
+			}
+			if seen[claimID] {
+				return index{}, newValueError("duplicate retained claim")
+			}
+			seen[claimID] = true
+		}
+		copied = append(copied, membership{resource: member.resource, claimIDs: slices.Clone(member.claimIDs)})
+	}
+	x.activation = &loadoutIndex{id: id, phase: phase, retained: copied}
+	kinds := make(map[string]ResourceKind)
+	for _, ref := range x.resources() {
+		key := pathKey(ref.Destination)
+		if previous, exists := kinds[key]; exists && previous != ref.Kind {
+			return index{}, newValueError("Loadout index has conflicting resource kinds")
+		}
+		kinds[key] = ref.Kind
+	}
+	return x, nil
 }
 
 type journal struct {

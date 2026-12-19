@@ -150,6 +150,44 @@ For `shared-scope`, show the reported declaration and harness reach. After the
 user accepts that impact, call `Select` again with `acceptSharedScope` set to
 `true` and review the new preview before applying. Have `remember` persist the
 locator with the bundle ID and store identity. After apply, tell the user to
-run `loadout sync` when `result.SyncRequired()` is true. See
-[inspection and removal](lifecycle.md#global-loadout-source-lifecycle) for
-using the saved locator.
+run `loadout sync` when `result.SyncRequired()` is true. Capture the activation
+token before the host's sync and quiescence work. The host can then confirm
+activation with the same token after updating every affected configuration
+and draining all consumers of superseded assets.
+
+```go
+func confirmLoadoutActivation(
+	ctx context.Context,
+	bundleID string,
+	location flyrail.LoadoutLocation,
+	st store.Store,
+	activateAndDrain func(context.Context) error,
+) (flyrail.LoadoutConfirmationResult, error) {
+	var result flyrail.LoadoutConfirmationResult
+	activation, err := flyrail.InspectLoadoutActivation(ctx, bundleID, location, st)
+	if err != nil {
+		return result, err
+	}
+	if err := activation.Failure(); err != nil {
+		return result, err
+	}
+	if activation.Token == nil {
+		return result, nil
+	}
+	token := *activation.Token
+	if err := activateAndDrain(ctx); err != nil {
+		return result, err
+	}
+	preview, err := flyrail.PreviewLoadoutConfirmation(ctx, token, location, st)
+	if err != nil {
+		return result, err
+	}
+	result = flyrail.ApplyLoadoutConfirmation(ctx, preview, flyrail.LockOptions{LockTimeout: time.Second})
+	return result, result.Lifecycle.Failure()
+}
+```
+
+`activateAndDrain` is host-owned. It returns success only after fencing older
+renders and sync writers, updating every affected generated configuration, and
+draining running consumers of superseded assets. Use the saved locator for
+[inspection, recovery, and source-free removal](lifecycle.md#global-loadout-source-lifecycle).

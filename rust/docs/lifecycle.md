@@ -74,6 +74,10 @@ chain, and observed routing inputs before source writes. Rediscover and preview
 again after a stale plan. Recover interrupted work at its recorded location
 before preparing a new preview.
 
+Updates preserve unmatched claims on dropped resources, and source-free
+removal preserves them across all affected resources. A same-bundle claim on
+a desired resource must match this installation's recorded ownership.
+
 Persist `LoadoutLocation` from the preview alongside the bundle ID and state
 store identity before applying so interrupted writes remain recoverable. Save
 its canonical global root, profile, source name, and canonical source path.
@@ -84,6 +88,30 @@ bundle is unavailable.
 Check `LoadoutResult::lifecycle()` for operation status and `sync_required()`
 for activation guidance. After source changes, including removal, the user or
 host application runs `loadout sync` so generated configuration reflects them.
+
+Source updates and removals retain superseded runtime assets that generated
+hooks or MCP servers may still reference. Read `inspect_loadout_activation`
+after applying the source change and capture the token before starting the work
+that authorizes cleanup. Fence in-flight sync writers, captured old renders,
+and future launches that could use superseded assets. Update every affected
+generated configuration across profiles and projects, and drain all running
+consumers of the old assets. Keep the assets if any configuration or consumer
+is unaccounted for. When all are clear, pass the captured token to
+`preview_loadout_confirmation` and apply the applicable preview with
+`apply_loadout_confirmation`. Confirmation returns the lifecycle result and
+a matching activation observation.
+
+An activation token is available only after publication and transaction
+recovery have settled. If a later source change supersedes it, observe again
+and repeat the host work for the new token. Applying a fresh confirmation
+preview for the same completed token returns `Unchanged`. After interrupted cleanup,
+use `recover_loadout` to settle existing transactions and observe the activation
+again. Recovery can finish bookkeeping. A fresh confirmation with the same token
+authorizes any remaining retirement.
+
+A retained runtime's mutable dependencies must stay intact until confirmation.
+An active runtime with an unchanged stable-reference edge can follow a routing
+update while that runtime has no retained membership.
 
 ## Ownership and replacement
 

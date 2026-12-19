@@ -423,6 +423,10 @@ impl StateStore for DirectoryStore {
         if self.read(key)?.as_deref() != expected {
             return Ok(false);
         }
+        #[cfg(feature = "interop-test-seams")]
+        if !crate::resource_transaction::interop_test_allows_write(key) {
+            return Ok(false);
+        }
         self.replace(&path, value)?;
         Ok(true)
     }

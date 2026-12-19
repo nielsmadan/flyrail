@@ -15,6 +15,11 @@ package struct NativeTransactionOutcome {
     }
 }
 
+package struct NativeIndexTransition {
+    package let pending: IndexRecord
+    package let completed: IndexRecord
+}
+
 package enum NativeTransactionExecution {
     package static func detail(_ error: Error) -> TargetError {
         if let error = error as? TargetError {
@@ -41,30 +46,26 @@ package enum NativeTransactionExecution {
     }
 
     package static func execute(
-        _ locks: NativeTransactionLocks, plans: [ResourcePlan], previous: Index?, pending: Index, completed: Index,
-        seam: NativeTransactionSeam = .none, loadoutReads: [LoadoutRead] = [],
+        _ locks: NativeTransactionLocks, preview: LifecyclePreview, transition: NativeIndexTransition,
+        seam: NativeTransactionSeam = .none,
     ) throws -> NativeTransactionOutcome {
         let store = locks.target.store
         let key = try InstallationIndex.key(bundleID: locks.bundleID, target: locks.target)
-        guard try Index(bundleID: pending.bundleID, contextDigest: pending.contextDigest, current: pending.pending) ==
-            completed,
-            plans.count == locks.resources.count, Set(plans.map(\.resource)) == Set(locks.resources),
-            pending.bundleID == locks.bundleID, try pending.contextDigest == locks.target.contextDigest,
-            Set(pending.residual) == Set(locks.resources),
-            Set(pending.resources) == Set(locks.resources)
-        else {
-            throw StateRecords.failure(store, .invalidState, "installation index completion disagrees with preparation")
-        }
-        guard previous?.current == pending.current, pending.previous == pending.current else {
-            throw StateRecords.failure(store, .invalidState, "installation index preparation disagrees")
-        }
-        try validateMembership(plans, pending: pending, store: store)
+        let plans = preview.resources
+        let pending = transition.pending
+        let completed = transition.completed
+        try validateTransition(transition, preview: preview, locks: locks)
+        try validateMembership(preview, completed: completed, store: store)
         _ = try StateCodec.encode(pending)
         _ = try StateCodec.encode(completed)
         for plan in plans {
             try NativeTransactionBudget.validate(plan)
         }
-        try StateRecords.write(store, key: key, value: pending, expected: previous)
+        if pending != preview.indexRecord {
+            try seam("index-admission")
+            try StateRecords.write(store, key: key, value: pending, expected: preview.indexRecord)
+            try seam("index-admitted")
+        }
         var results: [ResourceResult] = []
         var changed: [ResourcePath: Revision] = [:]
         for plan in plans {
@@ -87,7 +88,7 @@ package enum NativeTransactionExecution {
                 let prepared = try ResourceTransaction.prepare(plan, store: store, seam: seam)
                 journal = prepared
                 try StateRecords.requireIndex(store, key: key, expected: pending)
-                for input in loadoutReads {
+                for input in preview.loadoutReads {
                     if let revision = changed[input.physical] {
                         try input.requireBinding()
                         try NativeObservation.requireRevision(input.physical, revision)
@@ -97,7 +98,7 @@ package enum NativeTransactionExecution {
                 }
                 try ResourceTransaction.publish(prepared, store: store, seam: seam) { committed = true }
                 try ResourceTransaction.cleanup(prepared, store: store, seam: seam)
-                if !loadoutReads.isEmpty {
+                if !preview.loadoutReads.isEmpty {
                     changed[plan.resource.destination] = prepared.published
                 }
             } catch let crash as NativeSimulatedCrash {
@@ -126,6 +127,41 @@ package enum NativeTransactionExecution {
         return NativeTransactionOutcome(resources: results, error: nil)
     }
 
+    private static func validateTransition(
+        _ transition: NativeIndexTransition, preview: LifecyclePreview, locks: NativeTransactionLocks,
+    ) throws {
+        let store = locks.target.store
+        let pending = transition.pending.index
+        let completed = transition.completed.index
+        let locked = Set(locks.resources)
+        guard preview.lockResources.count == locked.count, Set(preview.lockResources) == locked,
+              pending.bundleID == locks.bundleID, try pending.contextDigest == locks.target.contextDigest,
+              Set(transition.pending.resources).isSubset(of: locked)
+        else {
+            throw StateRecords.failure(store, .invalidState, "installation index completion disagrees with preparation")
+        }
+        if case .confirmation = preview.loadoutPolicy {
+            guard pending == completed, pending == preview.index,
+                  transition.pending.activation?.phase == .cleanupPending,
+                  transition.completed.activation?.phase == .confirmed
+            else { throw StateRecords.failure(store, .invalidState, "installation index preparation disagrees") }
+        } else {
+            let previous = if case .source = preview.loadoutPolicy {
+                try LoadoutRetention.sourcePrevious(
+                    preview.index,
+                    receipts: preview.resources.compactMap(\.previous),
+                )
+            } else {
+                pending.current
+            }
+            guard try Index(bundleID: pending.bundleID, contextDigest: pending.contextDigest,
+                            current: pending.pending) == completed,
+                preview.index?.current == pending.current, pending.previous == previous,
+                preview.loadoutPolicy != nil || Set(pending.residual) == locked
+            else { throw StateRecords.failure(store, .invalidState, "installation index preparation disagrees") }
+        }
+    }
+
     private static func recovered(
         _ failure: TargetError, _ resource: ResourceRef, store: any StateStore, seam: NativeTransactionSeam,
     ) throws -> TargetError {
@@ -142,21 +178,41 @@ package enum NativeTransactionExecution {
         }
     }
 
-    private static func validateMembership(_ plans: [ResourcePlan], pending: Index, store: any StateStore) throws {
-        let members = Dictionary(uniqueKeysWithValues: (pending.pending?.membership ?? []).map {
+    private static func validateMembership(
+        _ preview: LifecyclePreview, completed: IndexRecord, store: any StateStore,
+    ) throws {
+        let index = completed.index
+        let held = completed.activation?.retained ?? []
+        let members = Dictionary(uniqueKeysWithValues: (index.current?.membership ?? []).map {
             ($0.resource, Set($0.claimIDs))
         })
-        for plan in plans {
-            let owned = plan.receipt.claims.filter { $0.bundleID == pending.bundleID }
-            guard Set(owned.map(\.claimID)) == (members[plan.resource] ?? []),
-                  owned.allSatisfy({
-                      exactTextEqual($0.version, pending.pending?.version ?? "") &&
-                          $0.bundleDigest == pending.pending?.bundleDigest &&
-                          $0.renderDigest == pending.pending?.renderDigest
+        let retained = Dictionary(uniqueKeysWithValues: held.map {
+            ($0.resource, Set($0.claimIDs))
+        })
+        for plan in preview.resources {
+            let owned = plan.receipt.claims.filter { $0.bundleID == index.bundleID }
+            let active = members[plan.resource] ?? []
+            let expected = active.union(retained[plan.resource] ?? [])
+            let preserved: [OwnedClaim] = if case .source = preview.loadoutPolicy, let prior = plan.previous {
+                prior.claims.filter { claim in
+                    claim.bundleID == index.bundleID &&
+                        !LoadoutRetention.matchesSource(claim, resource: plan.resource, record: preview.indexRecord)
+                }
+            } else {
+                []
+            }
+            let actualPreserved = owned.filter { !expected.contains($0.claimID) }
+            guard members[plan.resource] == nil || preserved.isEmpty,
+                  Set(actualPreserved) == Set(preserved),
+                  Set(owned.map(\.claimID)) == expected.union(preserved.map(\.claimID)),
+                  owned.filter({ active.contains($0.claimID) }).allSatisfy({
+                      exactTextEqual($0.version, index.current?.version ?? "") &&
+                          $0.bundleDigest == index.current?.bundleDigest &&
+                          $0.renderDigest == index.current?.renderDigest
                   })
             else { throw StateRecords.failure(store, .invalidState, "planned receipt disagrees with membership") }
         }
-        guard Set(members.keys).isSubset(of: Set(plans.map(\.resource))) else {
+        guard Set(members.keys).isSubset(of: Set(preview.resources.map(\.resource))) else {
             throw StateRecords.failure(store, .invalidState, "membership has an unplanned resource")
         }
     }

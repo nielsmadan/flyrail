@@ -105,6 +105,7 @@ def verify_artifacts(project: Path, wheel: Path, sdist: Path) -> None:
             "translations.json",
             "hooks.json",
             "loadout.json",
+            "loadout-activation.json",
         ):
             expected_sdist[f"spec/fixtures/{name}"] = (
                 REPOSITORY / "spec/fixtures" / name

@@ -1,11 +1,15 @@
 import argparse
+import hashlib
 import json
 import os
 import platform
+import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
+import unicodedata
 from pathlib import Path
 
 HARNESSES = ("claude", "codex", "cursor", "opencode", "pi")
@@ -47,6 +51,11 @@ command = "user-command"
 """
 REGISTRY = "home/.config/loadout/config.toml"
 SOURCE = "source space ü"
+ZERO_TRANSACTION = "0" * 32
+TRANSACTION_DIRECTORY = re.compile(
+    r"((?:^|/)state/staging/[0-9a-f]{64}-)[0-9a-f]{32}(?=/|$)"
+    r"|((?:^|/)\.flyrail-[0-9a-f]{64}-)[0-9a-f]{32}(?=\.txn(?:/|$))"
+)
 TOKEN = "FLYRAIL_INTEROP_TEST_TOKEN"
 URL = "https://example.test/mcp"
 LABEL = "Review changes with flyrail."
@@ -661,13 +670,750 @@ def run_producer(producer, args, repository, loadout, evidence, node, bun):
     assert not root.exists(), root
 
 
+def canonical_state(value):
+    return (
+        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        + "\n"
+    ).encode()
+
+
+def activation_key(bundle_id, location):
+    pairs = sorted(
+        {
+            "destination": "loadout",
+            "root": location["root"],
+            "profile": location["profile"],
+            "source-name": location["source_name"],
+            "source-path": location["source_path"],
+        }.items()
+    )
+    return f"index/{bundle_id}/{hashlib.sha256(canonical_state(pairs)).hexdigest()}"
+
+
+def activation_fixture(repository):
+    path = repository / "spec/fixtures/loadout-activation.json"
+    fixture = json.loads(path.read_bytes())
+    assert fixture["schema_version"] == 1, path
+    records = fixture["records"]
+    assert len({vector["name"] for vector in records}) == len(records), path
+    for vector in records:
+        if vector["decode"] is not None:
+            raw = vector["utf8"].encode()
+            record = json.loads(raw)
+            assert (
+                raw == canonical_state(record) and record["type"] == vector["decode"]
+            ), vector
+            index = record if record["type"] == "Index" else record["fields"]["index"]
+            fields = index["fields"]
+            matches = (
+                vector["key"]
+                == f"index/{fields['bundle_id']}/{fields['context_digest']}"
+            )
+            assert matches == (vector["error"] is None), vector
+        if vector["error"] is not None:
+            assert vector["error"] in fixture["diagnostics"], vector
+    scenarios = fixture["scenarios"]
+    assert len({case["name"] for case in scenarios}) == len(scenarios), path
+    fault_actions = {
+        "final-index": {"apply", "confirm"},
+        "second-retirement": {"apply", "confirm"},
+    }
+    for case in scenarios:
+        tokens = set()
+        generations = set()
+        server_names = case.get("server_names", {})
+        assert server_names.keys() <= fixture["bundle_versions"].keys(), case["name"]
+        assert len(set(server_names.values())) == len(server_names), case["name"]
+        for step in case["steps"]:
+            if "token" in step:
+                assert step["token"] in tokens, (case["name"], step)
+            if "bundle" in step:
+                assert step["bundle"] in fixture["bundle_versions"], step
+            if "asset" in step:
+                assert step["asset"] in fixture["assets"], step
+            fault = step.get("fault")
+            if fault is not None:
+                assert step["action"] in fault_actions.get(fault, ()), step
+            assert step.get("same") in (None, "all", "resources", "mcp"), step
+            if "expect" in step:
+                expect = step["expect"]
+                retained = set(expect["retained"])
+                retired = set(expect.get("retired", []))
+                stored_retained = set(expect.get("stored_retained", expect["retained"]))
+                assert not retained & retired, step
+                assert retained <= stored_retained <= retained | retired, step
+                if expect["phase"] != "cleanup-pending":
+                    assert stored_retained == retained, step
+                assert (
+                    stored_retained | retired | set(expect["assets"])
+                    <= fixture["assets"].keys()
+                ), step
+                if expect["source"] == "incomplete":
+                    assert expect["phase"] == "pending", step
+                    pending = expect["pending"]
+                    assert pending in fixture["bundle_versions"], step
+                    current = expect.get("current")
+                    assert current is None or current in generations, step
+                    previous = expect.get("previous", [])
+                    assert set(previous) <= generations, step
+                    assert current is None or (previous and current == previous[0]), (
+                        step
+                    )
+                    assert set(expect.get("residual", [])) <= fixture[
+                        "assets"
+                    ].keys() | {"source"}, step
+                    assert set(expect.get("unpublished", [])) < {
+                        pending,
+                        "common",
+                        "source",
+                    }, step
+                    assert (
+                        "published" not in expect or expect["published"] in generations
+                    ), step
+                    generations.add(pending)
+                else:
+                    assert not expect.keys() & {
+                        "current",
+                        "previous",
+                        "pending",
+                        "residual",
+                        "unpublished",
+                        "published",
+                    }, step
+                    if expect["source"] is not None:
+                        assert expect["source"] in fixture["bundle_versions"], step
+                        generations.add(expect["source"])
+                if expect["phase"] != "untracked":
+                    assert expect.get("nonce", expect["token"]), step
+                for error in (expect["error"], expect["activation_error"]):
+                    label = error[0] if isinstance(error, list) else error
+                    assert label is None or label in fixture["diagnostics"], step
+                if expect["token"] is not None:
+                    tokens.add(expect["token"])
+    return fixture
+
+
+def activation_driver(argument):
+    name, separator, encoded = argument.partition("=")
+    try:
+        command = json.loads(encoded)
+    except ValueError:
+        command = None
+    if (
+        not separator
+        or not re.fullmatch(r"[a-z][a-z0-9-]*", name)
+        or not isinstance(command, list)
+        or not command
+        or not all(isinstance(item, str) and item for item in command)
+    ):
+        raise argparse.ArgumentTypeError(
+            "expected NAME=JSON_ARGV with a nonempty command"
+        )
+    return name, command
+
+
+def activation_server_name(fixture, version):
+    return fixture.get("server_names", {}).get(
+        version, fixture["bundle_manifest"]["artifacts"][0]["name"]
+    )
+
+
+def seed_activation(root, fixture):
+    for relative, content in fixture["files"].items():
+        write(root / relative, content)
+    for version, files in fixture["bundle_versions"].items():
+        bundle = root / "bundles" / version
+        manifest = fixture["bundle_manifest"]
+        [server] = manifest["artifacts"]
+        dump(
+            bundle / "flyrail.json",
+            {
+                **manifest,
+                "version": version,
+                "artifacts": [
+                    {**server, "name": activation_server_name(fixture, version)}
+                ],
+            },
+        )
+        for relative, text in files.items():
+            write(bundle / relative, text)
+    for asset in fixture["assets"].values():
+        path = root / asset["path"]
+        if "file" not in asset and path.is_file():
+            path.chmod(asset["mode"])
+
+
+def activation_state(root):
+    return {
+        path.name.replace("~", "/"): path.read_bytes()
+        for path in sorted((root / "state/records").glob("*"))
+        if not path.name.startswith(".")
+    }
+
+
+def arrange_activation(step, root, fixture, index_key, altered):
+    action = step["action"]
+    if action == "legacy-index":
+        path = root / "state/records" / index_key.replace("/", "~")
+        wrapper = json.loads(path.read_bytes())
+        assert wrapper["type"] == "LoadoutIndex" and not wrapper["fields"]["retained"]
+        write(path, canonical_state(wrapper["fields"]["index"]))
+    elif action == "remove-inputs":
+        (root / REGISTRY).unlink()
+        shutil.rmtree(root / "bundles")
+    else:
+        name = step["asset"]
+        asset = fixture["assets"][name]
+        directory = root / asset["path"]
+        file = directory / asset["file"] if "file" in asset else directory
+        if action == "modify-asset":
+            altered[name] = step["text"]
+            write(file, altered[name])
+        elif action == "restore-asset":
+            write(file, asset["text"])
+            del altered[name]
+        else:
+            assert action == "remove-receipt", step
+            [key] = [
+                key
+                for key, value in activation_state(root).items()
+                if key.endswith("/receipt")
+                and json.loads(value)["fields"]["resource"]["fields"]["destination"][
+                    "path"
+                ]
+                == directory.as_posix()
+            ]
+            (root / "state/records" / key.replace("/", "~")).unlink()
+
+
+def activation_error(value, fixture, root, key):
+    if value is None:
+        return None
+    name, asset = value if isinstance(value, list) else (value, None)
+    error = fixture["diagnostics"][name].copy()
+    destination = root / fixture["assets"][asset]["path"] if asset else None
+    preparation_key = (
+        activation_resource_key(destination, "preparation") if destination else None
+    )
+    error["message"] = error["message"].format(
+        index_key=key, preparation_key=preparation_key
+    )
+    if error["path"] == "{store}":
+        error["path"] = (root / "state").as_posix()
+    elif error["path"] == "{asset}":
+        error["path"] = destination.as_posix()
+    return error
+
+
+def activation_resource_key(path, record):
+    portable = unicodedata.normalize("NFC", path.as_posix().casefold())
+    return f"resource/{hashlib.sha256(portable.encode()).hexdigest()}/{record}"
+
+
+def activation_claim(path, server_name):
+    selector = [
+        "array",
+        [["array", [["string", "key"], ["string", server_name]]]],
+    ]
+    semantic = [
+        "array",
+        [
+            ["string", path.as_posix()],
+            ["string", "structured" if server_name is not None else "tree"],
+            selector if server_name is not None else ["null"],
+        ],
+    ]
+    claim_id = hashlib.sha256(
+        b"flyrail-claim-v1\0" + canonical_state(semantic)[:-1]
+    ).hexdigest()
+    ref = {
+        "type": "ResourceRef",
+        "fields": {
+            "destination": {"path": path.as_posix()},
+            "kind": {
+                "enum": "ResourceKind",
+                "value": "document" if server_name is not None else "tree",
+            },
+            "schema_version": 2,
+        },
+    }
+    return [ref, [claim_id]]
+
+
+def activation_receipt(path, pair, state):
+    authority = state[activation_resource_key(path, "authority")]
+    assert authority == canonical_state(pair[0]), (path, authority)
+    raw = state.get(activation_resource_key(path, "receipt"))
+    if raw is None:
+        return None
+    receipt = json.loads(raw)
+    assert canonical_state(receipt) == raw and receipt["type"] == "Receipt", receipt
+    assert receipt["fields"]["resource"] == pair[0], receipt
+    return receipt["fields"]["claims"]
+
+
+def member_destination(pair):
+    return pair[0]["fields"]["destination"]["path"].encode()
+
+
+def verify_activation_index(
+    expect, state, root, fixture, key, admission_ids, generations
+):
+    raw = state.get(key)
+    if raw is None:
+        assert expect["phase"] == "untracked" and expect["source"] is None, expect
+        return None
+    record = json.loads(raw)
+    assert canonical_state(record) == raw, record
+    _, bundle_id, context = key.split("/")
+    alias = expect.get("nonce", expect["token"])
+    if expect["phase"] == "untracked":
+        assert record["type"] == "Index", record
+        index = record
+    else:
+        fields = record["fields"]
+        nonce = fields["activation_id"]
+        assert re.fullmatch(r"[0-9a-f]{32}", nonce), record
+        if alias not in admission_ids:
+            assert nonce not in admission_ids.values(), (alias, nonce)
+            admission_ids[alias] = nonce
+        assert admission_ids[alias] == nonce, (alias, nonce)
+        index = fields["index"]
+        assert record == {
+            "type": "LoadoutIndex",
+            "fields": {
+                "index": index,
+                "activation_id": nonce,
+                "phase": {"enum": "LoadoutActivationPhase", "value": expect["phase"]},
+                "retained": fields["retained"],
+                "schema_version": 1,
+            },
+        }, record
+
+    paths = {name: root / asset["path"] for name, asset in fixture["assets"].items()}
+    paths["source"] = root / fixture["location"]["source_path"] / "mcp.toml"
+
+    def member(name, version=None):
+        server = activation_server_name(fixture, version) if name == "source" else None
+        return activation_claim(paths[name], server)
+
+    def ownership(pair, claims):
+        if claims:
+            [owned] = claims
+            assert owned["type"] == "OwnedClaim", owned
+            claim = owned["fields"]
+            assert claim["claim_id"] in pair[1] and claim["bundle_id"] == bundle_id, (
+                owned
+            )
+            assert claim["artifact_id"].startswith(context[:32] + "-"), owned
+            return claim
+        return None
+
+    def attribution(claim):
+        return tuple(
+            claim[field] for field in ("version", "bundle_digest", "render_digest")
+        )
+
+    def generation(version, unpublished=(), published=None):
+        if version is None:
+            return None
+        members = []
+        digests = set()
+        for name in (version, "common", "source"):
+            pair = member(name, version)
+            members.append(pair)
+            if name in unpublished:
+                if name == "source" and published is not None:
+                    existing = member(name, published)
+                    claim = ownership(
+                        existing, activation_receipt(paths[name], existing, state)
+                    )
+                    assert claim is not None, (version, name)
+                    assert attribution(claim) == attribution(
+                        generations[published]["fields"]
+                    ), claim
+                else:
+                    assert activation_receipt(paths[name], pair, state) is None, (
+                        version,
+                        name,
+                    )
+                continue
+            claim = ownership(pair, activation_receipt(paths[name], pair, state))
+            assert claim is not None and claim["version"] == version, (
+                version,
+                name,
+                claim,
+            )
+            digests.add(attribution(claim)[1:])
+        [(bundle_digest, render_digest)] = digests
+        assert all(
+            re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in (bundle_digest, render_digest)
+        ), digests
+        observed = {
+            "type": "Generation",
+            "fields": {
+                "version": version,
+                "bundle_digest": bundle_digest,
+                "render_digest": render_digest,
+                "membership": sorted(members, key=member_destination),
+            },
+        }
+        assert generations.setdefault(version, observed) == observed, observed
+        return observed
+
+    def carry_forward(versions):
+        if not versions:
+            return None
+        anchor = generations[versions[0]]["fields"]
+        members = {
+            ref["fields"]["destination"]["path"]: (ref, set(ids))
+            for ref, ids in anchor["membership"]
+        }
+        for path, (ref, ids) in members.items():
+            assert activation_receipt(Path(path), (ref, ids), state) is not None, ref
+        for version in versions[1:]:
+            carried = generations[version]["fields"]
+            for pair in carried["membership"]:
+                path = pair[0]["fields"]["destination"]["path"]
+                ref, ids = members.setdefault(path, (pair[0], set()))
+                assert ref == pair[0], pair
+                added = set(pair[1]) - ids
+                if added:
+                    claim = ownership(pair, activation_receipt(Path(path), pair, state))
+                    assert claim is not None and {claim["claim_id"]} == added, pair
+                    assert attribution(claim) == attribution(carried), claim
+                    ids.update(added)
+        return {
+            "type": "Generation",
+            "fields": {
+                **anchor,
+                "membership": [
+                    [ref, sorted(ids)] for _, (ref, ids) in sorted(members.items())
+                ],
+            },
+        }
+
+    version = expect["source"]
+    current_version = expect.get("current")
+    current = (
+        generations[current_version]
+        if current_version is not None
+        else generation(None if version == "incomplete" else version)
+    )
+    pending = generation(
+        expect.get("pending"), expect.get("unpublished", ()), expect.get("published")
+    )
+    previous = carry_forward(expect.get("previous", ()))
+    if "residual" in expect:
+        residual = [member(name)[0] for name in expect["residual"]]
+    else:
+        residual = (
+            []
+            if pending is None
+            else [pair[0] for pair in pending["fields"]["membership"]]
+        )
+    expected_fields = {
+        "bundle_id": bundle_id,
+        "context_digest": context,
+        "current": current,
+        "pending": pending,
+        "previous": previous,
+        "residual": residual,
+        "schema_version": 2,
+    }
+    assert index.keys() == {"type", "fields"} and index["type"] == "Index", index
+    assert index["fields"].keys() == expected_fields.keys(), index
+    for field, value in expected_fields.items():
+        assert index["fields"][field] == value, (field, index["fields"][field], value)
+    if alias is None:
+        return None
+
+    retained = []
+    retired = expect.get("retired", [])
+    stored_retained = expect.get("stored_retained", expect["retained"])
+    for name in expect["retained"] + retired:
+        pair = member(name)
+        claims = activation_receipt(paths[name], pair, state)
+        owned = ownership(pair, claims)
+        if name in retired:
+            assert claims == [], (name, claims)
+        elif expect["activation_error"] == ["missing-receipt", name]:
+            assert claims is None, (name, claims)
+        else:
+            assert owned is not None, (name, claims)
+        if name in stored_retained:
+            retained.append(pair)
+    assert fields["retained"] == sorted(retained, key=member_destination), record
+    if expect["token"] is None:
+        return None
+    assert expect["token"] == alias, expect
+    return {
+        "bundle_id": bundle_id,
+        "context_digest": context,
+        "activation_id": admission_ids[alias],
+    }
+
+
+def verify_activation(
+    step, result, state, root, fixture, key, tokens, admission_ids, altered, generations
+):
+    expect = step["expect"]
+    assert result.keys() == {"status", "error", "source", "activation"}, result
+    assert result["status"] == expect["status"], (step, result)
+    assert result["error"] == activation_error(expect["error"], fixture, root, key), (
+        step,
+        result,
+    )
+    version = expect["source"]
+    assert result["source"] == {
+        "current": version not in (None, "incomplete"),
+        "pending": version == "incomplete",
+        "version": expect.get("current") if version == "incomplete" else version,
+    }, (step, result)
+
+    actual = result["activation"]
+    assert actual.keys() == {"phase", "token", "retained_assets", "error"}, actual
+    assert actual["phase"] == expect["phase"], (step, result)
+    assert actual["error"] == activation_error(
+        expect["activation_error"], fixture, root, key
+    ), (step, result)
+    retained = sorted(
+        (root / fixture["assets"][item]["path"]).as_posix()
+        for item in expect["retained"]
+    )
+    assert actual["retained_assets"] == retained, (step, result)
+    token = verify_activation_index(
+        expect, state, root, fixture, key, admission_ids, generations
+    )
+    assert actual["token"] == token, (step, result)
+    if token is not None:
+        tokens[expect["token"]] = actual["token"]
+
+    files = {}
+    for name, asset in fixture["assets"].items():
+        path = root / asset["path"]
+        if name not in expect["assets"]:
+            assert not path.exists(), (name, path)
+            continue
+        file = path / asset["file"] if "file" in asset else path
+        mode = stat.S_IMODE(file.stat().st_mode)
+        expected = altered.get(name, asset["text"]).encode()
+        assert file.read_bytes() == expected and mode == asset["mode"], (
+            name,
+            file,
+            mode,
+        )
+        files[name] = (mode, expected.hex())
+
+    source = root / fixture["location"]["source_path"] / "mcp.toml"
+    baseline = fixture["files"][source.relative_to(root).as_posix()]
+    mcp = source.read_text(encoding="utf-8")
+    published = (
+        expect.get("published", expect.get("pending"))
+        if version == "incomplete"
+        else version
+    )
+    if published is None:
+        assert mcp == baseline, mcp
+    else:
+        servers = tomllib.loads(mcp)
+        server_name = activation_server_name(fixture, published)
+        assert servers.keys() == {"user", server_name}, mcp
+        assert servers["user"] == tomllib.loads(baseline)["user"], mcp
+        server = fixture["assets"][published]
+        assert servers[server_name]["args"] == [
+            (root / server["path"] / server["file"]).as_posix()
+        ], mcp
+    return {"files": files, "mcp": mcp}
+
+
+def comparable_activation_state(state, nonces):
+    normalized = {}
+    for key, data in state.items():
+        value = json.loads(data)
+        assert canonical_state(value) == data, key
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, list):
+                pending.extend(item)
+            if not isinstance(item, dict):
+                continue
+            if item.keys() == {"path"}:
+                item["path"] = TRANSACTION_DIRECTORY.sub(
+                    rf"\g<1>\g<2>{ZERO_TRANSACTION}", item["path"]
+                )
+            if item.get("type") == "LoadoutIndex":
+                fields = item["fields"]
+                nonce = fields["activation_id"]
+                fields["activation_id"] = nonces.setdefault(
+                    nonce, f"{len(nonces):032x}"
+                )
+            if item.get("type") in {"Node", "Ancestor"}:
+                item["fields"].update(
+                    device=0, inode=0, uid=0, gid=0, security={"bytes": ""}
+                )
+            if item.get("type") in {"Receipt", "Preparation"}:
+                item["fields"]["transaction_id"] = ZERO_TRANSACTION
+            pending.extend(item.values())
+        normalized[key] = canonical_state(value).decode()
+    return normalized
+
+
+def run_activation_case(case, fixture, root, output, repository, drivers, *, compare):
+    fixture = {**fixture, "server_names": case.get("server_names", {})}
+    seed_activation(root, fixture)
+    location = {
+        **fixture["location"],
+        **{
+            name: (root / fixture["location"][name]).as_posix()
+            for name in ("root", "source_path")
+        },
+    }
+    bundle_id = fixture["bundle_manifest"]["id"]
+    key = activation_key(bundle_id, location)
+    mcp = Path(location["source_path"]) / "mcp.toml"
+    temporary = root / "tmp"
+    temporary.mkdir()
+    env = {
+        **os.environ,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": str(temporary),
+        "TMP": str(temporary),
+        "TEMP": str(temporary),
+    }
+    tokens, admission_ids, altered, nonces, generations = {}, {}, {}, {}, {}
+    driver_index = 0
+    output.mkdir(parents=True)
+    records = []
+    for number, step in enumerate(case["steps"], start=1):
+        if "expect" not in step:
+            arrange_activation(step, root, fixture, key, altered)
+            continue
+        name, command = drivers[driver_index % len(drivers)]
+        driver_index += 1
+        label = f"{number:02d}-{name}-{step['action']}"
+        request = {
+            "action": step["action"],
+            "bundle_id": bundle_id,
+            "location": location,
+            "store": (root / "state").as_posix(),
+            "home": (root / "home").as_posix(),
+            "bundle": (root / "bundles" / step["bundle"]).as_posix()
+            if "bundle" in step
+            else None,
+            "token": tokens[step["token"]] if "token" in step else None,
+            "fault": step.get("fault"),
+        }
+        dump(output / f"{label}.request.json", request)
+        state_before = activation_state(root)
+        mcp_before = mcp.read_bytes()
+        outcome = subprocess.run(
+            command,
+            input=canonical_state(request),
+            capture_output=True,
+            cwd=repository,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+        write(output / f"{label}.stderr", outcome.stderr)
+        write(output / f"{label}.response.json", outcome.stdout)
+        assert outcome.returncode == 0, (label, outcome.returncode, outcome.stderr)
+        assert outcome.stdout.endswith(b"\n") and outcome.stdout.count(b"\n") == 1, (
+            label
+        )
+        result = json.loads(outcome.stdout)
+        state = activation_state(root)
+        dump(
+            output / f"{label}.state.json",
+            {key: data.hex() for key, data in state.items()},
+        )
+        same = step.get("same")
+        if same == "all":
+            assert state == state_before, label
+        elif same == "resources":
+            assert {k: v for k, v in state.items() if not k.startswith("index/")} == {
+                k: v for k, v in state_before.items() if not k.startswith("index/")
+            }, label
+        if same is not None:
+            assert mcp.read_bytes() == mcp_before, label
+        files = verify_activation(
+            step,
+            result,
+            state,
+            root,
+            fixture,
+            key,
+            tokens,
+            admission_ids,
+            altered,
+            generations,
+        )
+        if compare:
+            records.append((files, comparable_activation_state(state, nonces)))
+    print(
+        f"{case['name']}: {driver_index} operations passed ({', '.join(name for name, _ in drivers)})"
+    )
+    return records
+
+
+def run_activation(args, repository, fixture):
+    evidence = args.evidence.resolve()
+    evidence.mkdir(parents=True, exist_ok=False)
+    cases = [
+        case
+        for case in fixture["scenarios"]
+        if not args.activation_case or case["name"] in args.activation_case
+    ]
+    if args.activation_case and {case["name"] for case in cases} != set(
+        args.activation_case
+    ):
+        raise SystemExit("unknown activation scenario")
+    drivers = args.activation_driver
+    compare = args.activation_mode == "compare"
+    lanes = (
+        [(name, [(name, command)]) for name, command in drivers]
+        if compare
+        else [("handoff", drivers)]
+    )
+    with tempfile.TemporaryDirectory(prefix="workspace-", dir=evidence) as workspace:
+        root = Path(workspace).resolve() / "fixture"
+        for case in cases:
+            results = []
+            for name, lane in lanes:
+                root.mkdir()
+                results.append(
+                    run_activation_case(
+                        case,
+                        fixture,
+                        root,
+                        evidence / case["name"] / name,
+                        repository,
+                        lane,
+                        compare=compare,
+                    )
+                )
+                shutil.rmtree(root)
+            if compare:
+                assert all(record == results[0] for record in results), (
+                    case["name"],
+                    "state differs",
+                )
+    if compare:
+        print(
+            f"Normalized state and payload bytes agree across {len(drivers)} driver(s)"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--repository", type=Path, default=Path(__file__).resolve().parents[1]
     )
-    parser.add_argument("--loadout", type=Path, required=True)
-    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--loadout", type=Path)
+    parser.add_argument("--evidence", type=Path)
     parser.add_argument(
         "--producer",
         action="append",
@@ -680,8 +1426,30 @@ def main():
     parser.add_argument("--flyrail-python", type=Path)
     parser.add_argument("--loadout-python", type=Path)
     parser.add_argument("--hook-tools", type=Path)
+    parser.add_argument("--check-activation-fixture", action="store_true")
+    parser.add_argument("--activation-driver", type=activation_driver, action="append")
+    parser.add_argument("--activation-case", action="append")
+    parser.add_argument(
+        "--activation-mode", choices=["handoff", "compare"], default="handoff"
+    )
     args = parser.parse_args()
     repository = args.repository.resolve()
+    if args.check_activation_fixture or args.activation_driver:
+        vectors = activation_fixture(repository)
+        if args.check_activation_fixture:
+            print(
+                f"Checked {len(vectors['records'])} activation state vectors and {len(vectors['scenarios'])} scenarios"
+            )
+        if args.activation_driver:
+            if not args.evidence:
+                parser.error("--activation-driver requires --evidence")
+            names = [name for name, _ in args.activation_driver]
+            if len(names) != len(set(names)):
+                parser.error("provide each activation driver once")
+            run_activation(args, repository, vectors)
+        return
+    if not args.loadout or not args.evidence:
+        parser.error("the renderer check requires --loadout and --evidence")
     loadout = args.loadout.resolve()
     evidence = args.evidence.resolve()
     node = shutil.which("node")

@@ -15,11 +15,16 @@ import {
   McpArtifact,
   ValueError,
   applyLoadout,
+  applyLoadoutConfirmation,
+  applyPreview,
   discoverLoadout,
   inspectLoadout,
+  inspectLoadoutActivation,
   previewLoadout,
+  previewLoadoutConfirmation,
   previewLoadoutRemoval,
   recoverLoadout,
+  type LoadoutActivationToken,
 } from 'flyrail';
 import { storeUnder } from './helpers/lifecycle.js';
 import { fixtureRoot, writeFiles } from './helpers/loadout.js';
@@ -45,6 +50,116 @@ const available = async (root: string): Promise<LoadoutSetup> => {
 };
 
 describe('Global Loadout', () => {
+  test('a reconstructed activation token confirms once and cannot authorize generic apply', async () => {
+    const root = await fixtureRoot();
+    const setup = await available(root);
+    const store = await storeUnder(root);
+    const { location } = setup.select('local', ['claude']);
+    const bundle = guide();
+    const source = await previewLoadout(bundle, setup.select('local', ['claude']), store, {
+      platform: 'macos',
+    });
+    expect((await applyLoadout(source)).lifecycle.status).toBe('applied');
+    const activated = await inspectLoadoutActivation(bundle.id, location, store);
+    expect(activated.phase).toBe('pending');
+    expect(Object.isFrozen(activated)).toBe(true);
+    const { token } = activated;
+    if (token === null) {
+      throw new Error('expected a pending token');
+    }
+    expect(Object.isFrozen(token)).toBe(true);
+    await expect(
+      previewLoadoutConfirmation(
+        { ...token, activationId: token.activationId + '\n' },
+        location,
+        store,
+      ),
+    ).rejects.toBeInstanceOf(ValueError);
+    const persisted = { ...token, recordVersion: 1 };
+    const plan = await previewLoadoutConfirmation(persisted, location, store);
+    expect(plan.applicable).toBe(true);
+    expect(plan.token).toEqual(token);
+    expect(Object.isFrozen(plan.token)).toBe(true);
+    expect((await applyPreview(plan.lifecycle)).error?.message).toBe(
+      'Use the Loadout lifecycle to mutate this installation',
+    );
+    const result = await applyLoadoutConfirmation(plan);
+    expect(result.lifecycle.status).toBe('applied');
+    expect(result.activation).toEqual({
+      phase: 'confirmed',
+      token,
+      retainedAssets: [],
+      error: null,
+    });
+    const replay = await applyLoadoutConfirmation(
+      await previewLoadoutConfirmation(token, location, store),
+    );
+    expect(replay.lifecycle.status).toBe('unchanged');
+    expect(replay.activation).toEqual(result.activation);
+  });
+
+  test('wrong-scope confirmation diagnostics are immutable across preview and apply', async () => {
+    const root = await fixtureRoot();
+    const { location } = (await available(root)).select('local', ['claude']);
+    const store = await storeUnder(root);
+    const token = {
+      bundleId: 'loadout-probe',
+      contextDigest: location.installation(store).contextDigest,
+      activationId: '0'.repeat(32),
+    };
+    const wrong = new LoadoutLocation(
+      location.root,
+      'other',
+      location.sourceName,
+      location.sourcePath,
+    );
+    const plan = await previewLoadoutConfirmation(token, wrong, store);
+    const diagnostic = {
+      code: 'conflict',
+      message: 'Loadout activation token belongs to another installation scope',
+      path: null,
+    };
+    expect(plan.lifecycle.error).toMatchObject(diagnostic);
+    expect(Object.isFrozen(plan.lifecycle.error)).toBe(true);
+    const result = await applyLoadoutConfirmation(plan);
+    expect(result.lifecycle.status).toBe('failed');
+    for (const error of [
+      result.lifecycle.error,
+      result.lifecycle.observation.error,
+      result.activation.error,
+    ]) {
+      expect(error).toMatchObject(diagnostic);
+      expect(Object.isFrozen(error)).toBe(true);
+    }
+    expect(result.activation.token).toBeNull();
+  });
+
+  test('confirmation checks own well-formed fields and uses native token grammar', async () => {
+    const root = await fixtureRoot();
+    const { location } = (await available(root)).select('local', ['claude']);
+    const store = await storeUnder(root);
+    const token = {
+      bundleId: 'loadout-probe',
+      contextDigest: location.installation(store).contextDigest,
+      activationId: '0'.repeat(32),
+    };
+    const cases: [unknown, string][] = [
+      [Object.create(token), 'token must have bundleId, contextDigest and activationId fields'],
+      [{ ...token, contextDigest: '\ud800' }, 'context digest must be well-formed Unicode text'],
+      [{ ...token, activationId: 1 }, 'activation id must be a string'],
+      [
+        { ...token, bundleId: 'con', contextDigest: 'short' },
+        'bundle id is a reserved Windows name',
+      ],
+      [{ ...token, activationId: 'short' }, 'invalid hexadecimal identity'],
+    ];
+    for (const [input, message] of cases) {
+      await expect(
+        previewLoadoutConfirmation(input as LoadoutActivationToken, location, store),
+      ).rejects.toMatchObject({ constructor: ValueError, message });
+    }
+  });
+
   test('discovery reports an absent registration', async () => {
     const root = await fixtureRoot();
     expect(await discoverLoadout({ home: join(root, 'home'), environment: {} })).toEqual({

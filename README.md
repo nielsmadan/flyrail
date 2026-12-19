@@ -18,6 +18,13 @@ receipt and transaction formats in `spec/`.
 The TypeScript package is a binding over the Rust crate, so it shares the
 durable formats by construction instead of reimplementing them.
 
+Applications can also discover an existing global Loadout setup and offer to
+install bundles into its source. Updates and removal preserve runtime assets
+until the host confirms that generated configurations and running consumers no
+longer need them. The host runs Loadout sync and coordinates that confirmation;
+Flyrail provides discovery, previews, ownership, recovery and activation tokens.
+See the [Loadout integration contract](spec/loadout.md).
+
 ## Repository
 
 - `python/`: package, tests, examples, documentation and Python tooling.

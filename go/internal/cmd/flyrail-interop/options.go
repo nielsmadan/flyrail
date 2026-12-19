@@ -39,7 +39,8 @@ var commandOptions = map[string]optionSet{
 	"hold": {values: []string{
 		"--state", "--destination", "--barrier", "--kind", "--lock-timeout", "--wait-timeout",
 	}},
-	"observe": {values: []string{"--destination", "--kind", "--repeat"}},
+	"observe":            {values: []string{"--destination", "--kind", "--repeat"}},
+	"loadout-activation": {},
 }
 
 var errUsageText = errors.New(usage)

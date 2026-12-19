@@ -232,6 +232,28 @@ path. Use `summarize(plan.lifecycle)` for the planned resource edits.
 `apply_loadout` and `recover_loadout` return a `LoadoutResult` with the recorded
 location, lifecycle result, and `sync_required` flag. `inspect_loadout`,
 `recover_loadout` and `preview_loadout_removal` use the recorded location.
+
+| API | Result |
+| --- | --- |
+| `inspect_loadout_activation(bundle_id, location, store)` | `LoadoutActivationObservation(phase, token, retained_assets, error)` |
+| `preview_loadout_confirmation(token, location, store)` | `LoadoutConfirmationPreview(location, token, lifecycle)` |
+| `apply_loadout_confirmation(plan, *, lock_timeout=0)` | `LoadoutConfirmationResult(location, lifecycle, activation)` |
+
+`LoadoutActivationToken(bundle_id, context_digest, activation_id)` is an
+immutable snapshot. A host can persist the three strings and reconstruct the
+token later. The context digest has 64 lowercase hexadecimal characters. The
+activation ID has 32 lowercase hexadecimal characters. The phase is a
+`LoadoutActivationPhase` with values `UNTRACKED`, `PENDING`, `CLEANUP_PENDING`,
+and `CONFIRMED`. Assets are reported as an ordered tuple of absolute paths.
+
+Capture the token before updating generated configurations and draining
+consumers. Confirmation may return `APPLIED` when there are no retired paths,
+because it records the phase change. A fresh preview with a completed token
+returns `UNCHANGED` when applied. Inspect errors and recovery paths through the
+usual lifecycle result. Use `apply_loadout` or `apply_loadout_confirmation` for
+the corresponding preview. The exposed `lifecycle` remains available for
+summary and inspection through the usual APIs.
+
 See the [consumer workflow](integration.md#install-into-a-global-loadout-source)
 and [public types and functions](../src/flyrail/loadout.py).
 

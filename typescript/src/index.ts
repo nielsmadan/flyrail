@@ -127,20 +127,28 @@ export {
 } from './hooks.js';
 export type { HookHandlerInit, HookRequestInit } from './hooks.js';
 export {
+  LoadoutConfirmationPreview,
   LoadoutDestination,
   LoadoutDiagnostic,
   LoadoutLocation,
   LoadoutPreview,
   LoadoutSetup,
   applyLoadout,
+  applyLoadoutConfirmation,
   discoverLoadout,
   inspectLoadout,
+  inspectLoadoutActivation,
   previewLoadout,
+  previewLoadoutConfirmation,
   previewLoadoutRemoval,
   recoverLoadout,
 } from './loadout.js';
 export type {
   DiscoverLoadoutOptions,
+  LoadoutActivationObservation,
+  LoadoutActivationPhase,
+  LoadoutActivationToken,
+  LoadoutConfirmationResult,
   LoadoutDiscovery,
   LoadoutHarness,
   LoadoutImpact,

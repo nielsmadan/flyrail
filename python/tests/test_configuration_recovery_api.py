@@ -34,6 +34,7 @@ from flyrail import (
     uninstall,
     update,
 )
+from flyrail._resource_models import Index
 from flyrail._state import resource_key
 
 pytestmark = pytest.mark.integration
@@ -141,7 +142,7 @@ def test_missing_committed_receipt_preserves_index_and_payload_for_every_public_
     )
     assert sync(bundle(), desired, target, acquisition=Acquisition.TAKEOVER).observation.is_current
     index = preview_removal("team", target).index
-    assert index is not None and index.current is not None
+    assert isinstance(index, Index) and index.current is not None
     if membership == "previous":
         put_index(target, "team", replace(index, current=None, previous=index.current))
     destination = ResourceAuthority(path).destination

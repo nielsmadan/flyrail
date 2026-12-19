@@ -76,10 +76,12 @@ package enum StateRecords {
         }
     }
 
-    package static func requireIndex(_ store: any StateStore, key: String, expected: Index?) throws {
+    package static func requireIndex(
+        _ store: any StateStore, key: String, expected: IndexRecord?, message: String = "installation index changed",
+    ) throws {
         let previous = try expected.map { try StateCodec.encode($0) }
         guard try raw(store, key: key) == previous else {
-            throw failure(store, .concurrentChange, "installation index changed")
+            throw failure(store, .concurrentChange, message)
         }
     }
 

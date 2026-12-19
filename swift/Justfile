@@ -51,6 +51,7 @@ check:
 
 check-integration:
     @just build
+    @just check-loadout-activation
     @cd "{{root}}" && python/.venv/bin/python -B swift/scripts/check_differential.py
     @cd "{{root}}" && python/.venv/bin/python -B swift/scripts/check_native_interop.py
     @cd "{{root}}" && python/.venv/bin/python -B swift/scripts/check_transaction_interop.py
@@ -58,6 +59,13 @@ check-integration:
         --cache-path "{{cache}}" --config-path "{{configuration}}" --security-path "{{security}}" \
         -Xswiftc -warnings-as-errors --filter packagedHookRuntimeExecutesSharedHarnesses
     @echo "Swift integration gates passed."
+
+check-loadout-activation:
+    @cd "{{root}}" && \
+        evidence="$(mktemp -d "$PWD/.cache/swift-loadout-activation.XXXXXX")" && \
+        python/.venv/bin/python -B spec/check_loadout_interop.py --check-activation-fixture \
+        --activation-driver 'swift=[".cache/swift/debug/FlyrailInterop","loadout-activation"]' \
+        --evidence "$evidence/results"
 
 check-package:
     @cd "{{root}}" && python/.venv/bin/python -B swift/scripts/package_qa.py

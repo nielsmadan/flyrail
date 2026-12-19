@@ -309,7 +309,9 @@ store.
 A host can discover an existing global Loadout setup and offer it as an
 installation destination. The user chooses a declared source and reviews the
 planned edits. After applying, the host reports when the user needs to run
-Loadout sync. See the [Go integration example](docs/examples.md#global-loadout).
+Loadout sync. Superseded hook and MCP runtime assets remain available until
+the host confirms that all affected configurations and running consumers
+have moved on. See the [Go integration example](docs/examples.md#global-loadout).
 
 ## Documentation
 

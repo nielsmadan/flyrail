@@ -98,12 +98,48 @@ or `PreviewLoadoutRemoval`. These calls use the recorded installation even if
 the bundle is unavailable or a different profile is now active. Review the
 removal preview and pass it to `ApplyLoadout` to retire the owned source edits.
 
+Source mutations require exact claim membership backed by a resource receipt.
+A desired resource with a same-bundle claim outside that membership produces a
+`source-ownership` conflict. Source removal and updates that drop a resource
+preserve unmatched claims, including claims from sibling profiles using the
+same source. The same rules apply when an older installation has incomplete
+membership records. A preserved claim can block retirement of an asset it
+still references, including cleanup by a later confirmation.
+
 Honor `LoadoutResult.SyncRequired()` after install, update or removal. It
 can also be true on unchanged or partially applied results. The host reports
 that the user needs to run `loadout sync` for generated configuration to
-reflect the source state. An update or removal can retire assets still referenced
-by the last generated hook or MCP configuration. Coordinate those changes and sync
-before relying on the affected registrations.
+reflect the source state. Flyrail holds superseded hook and MCP runtime assets
+through source updates and removal until the host confirms activation.
+
+Capture the token from `InspectLoadoutActivation` before starting the work that
+will justify confirmation. Fence in-flight sync writers, captured older renders,
+and future launches. Update every affected generated configuration and drain
+running consumers of superseded assets. Other profiles and projects may still
+use older paths after a single sync. Leave assets held whenever the host cannot
+establish that every affected consumer is clear.
+
+After that work, pass the captured token and saved location to
+`PreviewLoadoutConfirmation`, then call `ApplyLoadoutConfirmation`. The
+confirmation works after source-free removal. A stale token requires a fresh
+observation and new host work for that token. A fresh confirmation preview for
+the same completed token returns unchanged when applied. Confirmation checks
+each planned resource's preimage and preserves the exact receipt of resources
+with no retiring claims. Inspect the source with `InspectLoadout` and the
+retained assets with `InspectLoadoutActivation`.
+
+An interrupted confirmation enters the cleanup-pending phase. `RecoverLoadout`
+settles existing resource journals and reconciles completed retirements. Observe
+again and use a fresh preview with the same token to continue any outstanding
+cleanup. Older recorded installations migrate on an explicit source apply.
+Current records use the Loadout index envelope and require a reader that
+understands that format.
+
+When retained runtimes depend on a mutable source claim, a source change
+that would alter or remove that dependency fails with
+`mutable-runtime-dependency`. Keep the dependency intact while older consumers
+can use it. An unchanged stable-reference edge on a current, unheld runtime
+can still permit an in-place whole-file routing update.
 
 ## Results and errors
 

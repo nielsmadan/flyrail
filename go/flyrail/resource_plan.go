@@ -586,6 +586,8 @@ type planInputs struct {
 	replaceModified    bool
 	requirements       map[string][]requirement
 	stableRequirements map[string][]requirement
+	ownsClaim          func(requirement) bool
+	preserveClaims     []string
 }
 
 func (s OwnedSelection) withInstalled(installed SelectionSnapshot) (OwnedSelection, error) {
@@ -862,31 +864,55 @@ func (s *sharedPlan) planWholeClaims() *TargetError {
 	return nil
 }
 
-func planResource(ctx context.Context, st store.Store, in planInputs) (ResourcePlan, *TargetError) {
-	reference := in.reference
+type resourceSnapshot struct {
+	before        revision
+	previous      *receipt
+	recoveryPaths []string
+}
+
+func snapshotResource(ctx context.Context, st store.Store, reference ResourceRef) (resourceSnapshot, *TargetError) {
 	destination := reference.Destination
 	if ctx != nil && ctx.Err() != nil {
-		return ResourcePlan{}, newTargetError(CodeIOError, ctx.Err().Error(), destination, 0, ctx.Err())
+		return resourceSnapshot{}, newTargetError(CodeIOError, ctx.Err().Error(), destination, 0, ctx.Err())
 	}
 	recoveryPaths, failed := pendingRecovery(ctx, st, reference)
 	if failed != nil {
-		return ResourcePlan{}, failed
+		return resourceSnapshot{}, failed
 	}
 	previous, failed := storedReceipt(ctx, st, reference)
 	if failed != nil {
-		return ResourcePlan{}, failed
+		return resourceSnapshot{}, failed
 	}
 	before, failed := observe(destination)
 	if failed != nil {
+		return resourceSnapshot{}, failed
+	}
+	return resourceSnapshot{before: before, previous: previous, recoveryPaths: recoveryPaths}, nil
+}
+
+func planResource(ctx context.Context, st store.Store, in planInputs) (ResourcePlan, *TargetError) {
+	snapshot, failed := snapshotResource(ctx, st, in.reference)
+	if failed != nil {
 		return ResourcePlan{}, failed
 	}
+	return planObservedResource(st, in, snapshot)
+}
+
+func planObservedResource(st store.Store, in planInputs, snapshot resourceSnapshot) (ResourcePlan, *TargetError) {
+	reference := in.reference
+	destination := reference.Destination
+	before, previous := snapshot.before, snapshot.previous
 	s := sharedPlan{in: in, before: before, after: before}
 	if previous != nil {
 		s.claims = previous.claims
 		s.provenance = previous.provenance
 	}
 	for _, owned := range s.claims {
-		if owned.bundleID == in.identifier {
+		recorded := in.ownsClaim == nil || in.ownsClaim(requirement{path: destination, identifier: owned.claimID})
+		preserve := slices.Contains(in.preserveClaims, owned.claimID) && !slices.ContainsFunc(in.artifacts, func(artifact RenderedArtifact) bool {
+			return owned.claim.Equal(artifactClaim(artifact))
+		})
+		if owned.bundleID == in.identifier && recorded && !preserve {
 			s.own = append(s.own, owned)
 		} else {
 			s.result = append(s.result, owned)
@@ -917,21 +943,24 @@ func planResource(ctx context.Context, st store.Store, in planInputs) (ResourceP
 	sharedDocument := reference.Kind == ResourceDocument &&
 		(slices.ContainsFunc(s.own, func(owned ownedClaim) bool { return shared(owned.claim) }) ||
 			slices.ContainsFunc(s.desired, func(item desiredClaim) bool { return shared(item.claim) }))
-	switch {
-	case sharedDocument:
-		if failed := s.planSharedDocument(); failed != nil {
-			return ResourcePlan{}, failed
-		}
-	case s.err == nil:
-		if failed := s.planWholeClaims(); failed != nil {
-			return ResourcePlan{}, failed
+	preserveOnly := in.ownsClaim != nil && previous != nil && len(s.own) == 0 && len(s.desired) == 0
+	if !preserveOnly {
+		switch {
+		case sharedDocument:
+			if failed := s.planSharedDocument(); failed != nil {
+				return ResourcePlan{}, failed
+			}
+		case s.err == nil:
+			if failed := s.planWholeClaims(); failed != nil {
+				return ResourcePlan{}, failed
+			}
 		}
 	}
 	var createdDirectories []node
 	if previous != nil {
 		createdDirectories = previous.createdDirectories
 	}
-	if reference.Kind == ResourceSkillContainer && s.err == nil {
+	if !preserveOnly && reference.Kind == ResourceSkillContainer && s.err == nil {
 		var err error
 		if s.after, createdDirectories, err = containerProvenance(before, s.after, previous, s.result); err != nil {
 			return ResourcePlan{}, s.invalid(err)
@@ -941,10 +970,10 @@ func planResource(ctx context.Context, st store.Store, in planInputs) (ResourceP
 	var planned receipt
 	var err error
 	switch {
+	case preserveOnly || s.err != nil && previous != nil:
+		planned = *previous
 	case s.err == nil:
 		planned, err = newReceipt(reference, newTransactionID(), s.result, s.provenance, createdDirectories, stateSchemaVersion)
-	case previous != nil:
-		planned = *previous
 	default:
 		planned, err = newReceipt(reference, newTransactionID(), nil, DocumentProvenance{}, nil, stateSchemaVersion)
 	}
@@ -974,7 +1003,7 @@ func planResource(ctx context.Context, st store.Store, in planInputs) (ResourceP
 		receipt:              planned,
 		ancestors:            captured,
 		transactionDirectory: directory,
-		recoveryPaths:        recoveryPaths,
+		recoveryPaths:        snapshot.recoveryPaths,
 		requireExisting:      required,
 		err:                  s.err,
 	})
@@ -1000,6 +1029,11 @@ func isSourceFreeRemoval(recorded receipt, bundleID string) bool {
 func expectsReceipt(recorded *index, reference ResourceRef) bool {
 	if recorded == nil {
 		return false
+	}
+	if recorded.activation != nil && slices.ContainsFunc(recorded.activation.retained, func(member membership) bool {
+		return resourceRefsEqual(member.resource, reference)
+	}) {
+		return true
 	}
 	for _, generation := range []*generation{recorded.current, recorded.previous} {
 		if generation != nil && slices.ContainsFunc(generation.membership, func(member membership) bool {

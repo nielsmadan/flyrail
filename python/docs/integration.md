@@ -259,8 +259,11 @@ from flyrail import (
     BundleIdentity,
     InstructionArtifact,
     apply_loadout,
+    apply_loadout_confirmation,
     discover_loadout,
+    inspect_loadout_activation,
     preview_loadout,
+    preview_loadout_confirmation,
     summarize,
 )
 
@@ -288,6 +291,17 @@ def apply_confirmed_loadout(plan, confirm, record_location):
     if plan.applicable and confirm(summary, plan.impact, plan.scope_notice):
         record_location(review_tools.id, plan.location)
         return apply_loadout(plan)
+
+
+def finish_loadout_activation(bundle_id, location, store, fence_consumers):
+    observed = inspect_loadout_activation(bundle_id, location, store)
+    if observed.token is None:
+        return observed
+    with fence_consumers(location) as update_and_drain:
+        if update_and_drain():
+            plan = preview_loadout_confirmation(observed.token, location, store)
+            return apply_loadout_confirmation(plan)
+    return observed
 ```
 
 Pass the selected source's `name` to `plan_loadout_install`, along with your
@@ -305,6 +319,14 @@ with the corresponding state store. Check the returned `result.lifecycle.status`
 and resource results. A successful apply records the source changes. Use
 `result.sync_required` to tell the user the generated configuration needs a
 Loadout sync. Flyrail leaves that step to the app or user.
+
+The app supplies `fence_consumers` to coordinate sync writers, old renders and
+future launches. `update_and_drain()` reports success only after every affected
+generated configuration has been updated and all running consumers of retired
+assets have drained. Keep the fence through confirmation. If the affected scope
+is unknown, leave activation pending. The host captures a token before this
+work, then uses the same token to confirm. A stale token calls for fresh
+observation and another pass of the host work.
 
 Reuse the recorded location to inspect, recover, or remove the installation,
 even if the active Loadout registration has changed. See

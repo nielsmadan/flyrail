@@ -34,13 +34,15 @@ extension NativeInterop {
         do {
             switch command {
             case .recover:
-                if let index = try InstallationIndex.read(bundleID: owner, target: target) {
+                if let index = try InstallationIndex.readRecord(bundleID: owner, target: target) {
                     let references = try LifecyclePlanning.references(
                         .empty, index: index, target: target, bundle: nil,
                         group: NativeTransactionPlanning.group(.empty),
                     )
                     let locks = try LifecycleExecution.locks(bundleID: owner, target: target, expected: index,
-                                                             resources: references, timeout: timeout)
+                                                             resources: references, timeout: timeout,
+                                                             metadataOnly: index
+                                                                 .activation == nil ? [] : Set(references))
                     defer { locks.release() }
                     result = try LifecycleExecution.recover(bundleID: owner, target: target, locks: locks, seam: seam)
                 } else {

@@ -32,7 +32,7 @@ case-folding:
 state-vectors-check:
     cd "{{root}}" && tmp="$(mktemp)" && trap 'rm -f "$tmp"' EXIT && python/.venv/bin/python -B go/scripts/extract_state_vectors.py > "$tmp" && diff "$tmp" go/flyrail/testdata/state_vectors.tsv
 
-check-integration: check state-vectors-check && differential transaction-interop native-interop
+check-integration: check state-vectors-check && differential transaction-interop native-interop activation-interop
     FLYRAIL_DIFFERENTIAL_PYTHON=../python/.venv/bin/python go test -race -count=1 -tags integration ./...
 
 check-package:
@@ -63,6 +63,18 @@ transaction-interop:
 
 native-interop:
     cd "{{root}}" && python/.venv/bin/python -B go/scripts/check_native_interop.py
+
+activation-interop:
+    go build -o "{{root}}/.cache/go/bin/flyrail-interop" ./internal/cmd/flyrail-interop
+    cd "{{root}}" && evidence="$(mktemp -d .cache/go/loadout-activation.XXXXXX)" && \
+        python/.venv/bin/python -B spec/check_loadout_interop.py --check-activation-fixture \
+            --activation-driver 'go=[".cache/go/bin/flyrail-interop","loadout-activation"]' \
+            --activation-driver 'python=["python/.venv/bin/python","-B","python/tests/loadout_activation_driver.py"]' \
+            --evidence "$evidence/handoff" && \
+        python/.venv/bin/python -B spec/check_loadout_interop.py --activation-mode compare \
+            --activation-driver 'go=[".cache/go/bin/flyrail-interop","loadout-activation"]' \
+            --activation-driver 'python=["python/.venv/bin/python","-B","python/tests/loadout_activation_driver.py"]' \
+            --evidence "$evidence/compare"
 
 format: tools
     {{golangci_lint}} fmt

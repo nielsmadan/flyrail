@@ -52,7 +52,7 @@ rejected before any I/O takes place.
 
 Flyrail uses a fixed key scheme:
 
-- `index/<bundle-id>/<context-digest>` for an `Index`.
+- `index/<bundle-id>/<context-digest>` for an `Index` or `LoadoutIndex`.
 - `resource/<destination-key>/authority` for a `ResourceRef`.
 - `resource/<destination-key>/receipt` for a `Receipt`.
 - `resource/<destination-key>/preparation` for a `Preparation`.
@@ -64,12 +64,24 @@ index, and `resource/<destination-key>` for a resource.
 `destination-key` is `sha256(UTF-8(NFC(full-casefold(canonical destination in
 slash form))))`, rendered as lowercase hexadecimal.
 
+An installation index key has exactly one segment after `index/<bundle-id>/`,
+the SHA-256 context digest rendered as 64 lowercase hexadecimal characters.
+During enumeration, Flyrail reads only keys with that suffix.
+
 ## Values
 
 Values are opaque bytes to the store. Flyrail writes the canonical records
 defined in [receipt-format.md](receipt-format.md); a store never parses,
 validates or otherwise interprets what it is given, and round-trips exactly
 the bytes it was handed, including an empty value.
+
+Loadout admission and cleanup use the ordinary index value and lock. Their
+compare-and-set compares every byte of the previous wrapper or legacy index.
+Any scope transition that changes which claims a wrapper protects also holds
+the affected resource locks. A generic mutator enumerates
+`keys("index/<bundle-id>/")` again while holding its sorted resource locks and
+validates the relevant Loadout provenance captured by its preview, including
+when the preview found none. See [scope protection](configuration-state.md#loadout-membership-and-scope-protection).
 
 ## Guarantees
 

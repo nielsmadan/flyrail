@@ -263,8 +263,8 @@ private func readLoadout(home: ResourcePath, registry: ResourcePath) throws -> L
 
 package func loadoutSyncNotice(_ bundleID: String) throws -> Notice {
     try Notice(artifactID: bundleID, kind: .activation,
-               message: "Run Loadout sync to reflect these source changes. An update or removal can retire " +
-                   "assets still referenced by generated hooks and MCP servers.", code: "loadout-sync-required")
+               message: "Run Loadout sync to reflect these source changes. Confirm activation once all " +
+                   "affected consumers have stopped using superseded runtime assets.", code: "loadout-sync-required")
 }
 
 public func previewLoadout(
@@ -276,20 +276,15 @@ public func previewLoadout(
     let id = bundle.identity.id
     do {
         try destination.setup.conditions.forEach { try $0.require() }
-        let rendered = try rendering.render(prefix: loadoutScopePrefix(target))
+        let rendered = try rendering.render(prefix: LoadoutRetention.scopePrefix(target.contextDigest))
         let conditions = destination.setup.conditions + rendering.inputs.conditions
         try conditions.forEach { try $0.require() }
-        let planned = try preview(bundle: bundle, rendered: rendered, target: target,
-                                  replaceModified: options.replaceModified)
-        let ownership = try loadoutOwnershipConflict(planned)
-        let guarded = try LifecyclePreview(
+        let planned = try lifecyclePreview(
             bundleID: id, bundle: bundle, rendered: rendered, target: target,
-            acquisition: planned.acquisition, replaceModified: planned.replaceModified, index: planned.index,
-            generation: planned.generation, resources: planned.resources,
-            error: ownership.map { TargetError(code: .conflict, message: $0.message, path: $0.path) } ?? planned.error,
-            artifactsByResource: planned.artifactsByResource, loadoutReads: conditions,
+            acquisition: .conflict, replaceModified: options.replaceModified, loadout: true, loadoutReads: conditions,
         )
-        return LoadoutPreview(location: location, lifecycle: guarded, impact: rendering.impacts, diagnostic: ownership)
+        return LoadoutPreview(location: location, lifecycle: planned, impact: rendering.impacts,
+                              diagnostic: loadoutPlanDiagnostic(planned.error))
     } catch {
         let issue: LoadoutDiagnostic
         let failure: TargetError
@@ -306,27 +301,22 @@ public func previewLoadout(
         let lifecycle = try LifecyclePreview(
             bundleID: id, bundle: bundle, rendered: .empty, target: target, acquisition: .conflict,
             replaceModified: options.replaceModified, index: nil, generation: nil, resources: [], error: failure,
+            loadoutPolicy: .source([]),
         )
         return LoadoutPreview(location: location, lifecycle: lifecycle, impact: rendering.impacts, diagnostic: issue)
     }
 }
 
-private func loadoutScopePrefix(_ target: InstallationTarget) throws -> String {
-    try String(target.contextDigest.prefix(32)) + "-"
-}
-
-private func loadoutOwnershipConflict(_ planned: LifecyclePreview) throws -> LoadoutDiagnostic? {
-    let prefix = try loadoutScopePrefix(planned.target)
-    return planned.resources.first { resource in
-        resource.previous?.claims.contains(where: {
-            exactTextEqual($0.bundleID, planned.bundleID) && $0.artifactID.hasPrefix(prefix) == false
-        }) == true
-    }.map {
-        LoadoutDiagnostic(
-            "source-ownership",
-            "This bundle already owns the resource through another installation scope",
-            $0.resource.destination,
+private func loadoutPlanDiagnostic(_ error: TargetError?) -> LoadoutDiagnostic? {
+    guard let error, let path = error.path else { return nil }
+    switch error.message {
+    case LoadoutRetention.scopeOwnership: return LoadoutDiagnostic("source-ownership", error.message, path)
+    case LoadoutRetention.mutableRequirement: return LoadoutDiagnostic(
+            "mutable-runtime-dependency",
+            error.message,
+            path,
         )
+    default: return nil
     }
 }
 
@@ -336,23 +326,17 @@ public func previewLoadoutRemoval(
     let rendered = try RenderedBundle(artifacts: [], notices: [loadoutSyncNotice(bundleID)])
     let planned = try lifecyclePreview(
         bundleID: bundleID, bundle: nil, rendered: rendered, target: location.installation(store: store),
-        acquisition: .conflict, replaceModified: replaceModified,
+        acquisition: .conflict, replaceModified: replaceModified, loadout: true,
     )
-    let ownership = try loadoutOwnershipConflict(planned)
-    let guarded = try LifecyclePreview(
-        bundleID: bundleID, bundle: nil, rendered: rendered, target: planned.target,
-        acquisition: planned.acquisition, replaceModified: planned.replaceModified, index: planned.index,
-        generation: planned.generation, resources: planned.resources,
-        error: ownership.map { TargetError(code: .conflict, message: $0.message, path: $0.path) } ?? planned.error,
-    )
-    return LoadoutPreview(location: location, lifecycle: guarded, impact: [], diagnostic: ownership)
+    return LoadoutPreview(location: location, lifecycle: planned, impact: [],
+                          diagnostic: loadoutPlanDiagnostic(planned.error))
 }
 
 public func applyLoadout(_ plan: LoadoutPreview, lockTimeout: Duration = .zero) -> LoadoutResult {
     let prepared = plan.lifecycle
     let result: InstallationResult
-    if prepared.applicable {
-        result = applyPreview(prepared, lockTimeout: lockTimeout)
+    if case .source = prepared.loadoutPolicy, prepared.applicable {
+        result = applyLifecycle(prepared, lockTimeout: lockTimeout)
     } else {
         let problem = prepared.error ?? prepared.resources.compactMap(\.error).first ??
             TargetError(code: .recoveryNeeded, message: "Recover the Loadout source installation and preview again")

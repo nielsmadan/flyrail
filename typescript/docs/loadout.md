@@ -7,7 +7,15 @@ compatibility baseline and the transaction rules are in
 [spec/loadout.md](../../spec/loadout.md).
 
 ```ts
-import { discoverLoadout, previewLoadout, applyLoadout, DirectoryStore } from 'flyrail';
+import {
+  DirectoryStore,
+  applyLoadout,
+  applyLoadoutConfirmation,
+  discoverLoadout,
+  inspectLoadoutActivation,
+  previewLoadout,
+  previewLoadoutConfirmation,
+} from 'flyrail';
 
 const found = await discoverLoadout({ home, environment: { XDG_CONFIG_HOME: configRoot } });
 if (found.status === 'available') {
@@ -17,7 +25,18 @@ if (found.status === 'available') {
   if (proposal.applicable) {
     const result = await applyLoadout(proposal, { signal });
     if (result.syncRequired) {
-      // run Loadout sync here
+      const activation = await inspectLoadoutActivation(bundle.id, result.location, store);
+      if (activation.token !== null && (await syncAndVerifyConsumers())) {
+        const confirmation = await previewLoadoutConfirmation(
+          activation.token,
+          result.location,
+          store,
+        );
+        if (confirmation.applicable) {
+          const cleaned = await applyLoadoutConfirmation(confirmation, { signal });
+          showConfirmation(cleaned.lifecycle, cleaned.activation);
+        }
+      }
     }
   }
 }
@@ -64,13 +83,37 @@ Keep the `LoadoutLocation` (`root`, `profile`, `sourceName`, `sourcePath`)
 alongside the state store: it identifies the installation for later reads and
 removal. `location.installation(store)` gives the `InstallationTarget`.
 
+Updates preserve unmatched claims on dropped resources, and source-free
+removal preserves them across all affected resources. A same-bundle claim on
+a desired resource must match this installation's recorded ownership.
+
 ## Sync responsibility
 
 Every successful change, removal included, needs Loadout sync before the
-generated destinations reflect it. An update or removal can retire assets that
-generated hooks and MCP servers still reference, so coordinate the change and the
-sync. The result's `lifecycle.notices` carries `loadout-sync-required` for
-removals.
+generated destinations reflect it. Source updates and removals retain superseded
+runtime assets while generated hooks and MCP servers may still reference them.
+The source result's `lifecycle.notices` includes `loadout-sync-required`.
+
+Capture the settled activation token before starting the host work that
+authorizes cleanup. In the example, `syncAndVerifyConsumers` fences in-flight
+sync writers, captured old renders, and future launches that could use
+superseded assets. It updates every affected generated configuration across
+profiles and projects and drains all running consumers of the old assets.
+It returns true once all configurations and consumers are clear. Keep the
+assets when coverage is uncertain. Use the captured token to preview and apply
+confirmation once the host work succeeds.
+`LoadoutConfirmationResult` carries `location`, `lifecycle` and the matching
+`activation` observation. The token is a readonly object with `bundleId`,
+`contextDigest` and `activationId`, suitable for serialization.
+Confirmation accepts those three own string fields on a restored token and
+allows additional host metadata. Returned tokens contain the three identity
+fields.
+
+If a source change stales the token, observe again and repeat the host work
+for the new token. Applying a fresh confirmation preview for the same completed
+token returns `unchanged`. If cleanup is interrupted, `recoverLoadout` settles existing
+transactions and reconciles completed retirements. Preview confirmation again
+with the same token to authorize any remaining retirements.
 
 ## Coverage
 
@@ -90,3 +133,5 @@ removals.
 | `LoadoutImpact`                                                                                    | `LoadoutImpact`                                                                  |
 | `apply_loadout`, `LoadoutResult`                                                                   | `applyLoadout`, `LoadoutResult` (`syncRequired`)                                 |
 | `inspect_loadout`, `recover_loadout`                                                               | `inspectLoadout`, `recoverLoadout`                                               |
+| `inspect_loadout_activation`                                                                       | `inspectLoadoutActivation`                                                       |
+| `preview_loadout_confirmation`, `apply_loadout_confirmation`                                       | `previewLoadoutConfirmation`, `applyLoadoutConfirmation`                         |

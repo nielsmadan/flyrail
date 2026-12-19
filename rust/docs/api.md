@@ -204,8 +204,15 @@ whether the requested content can be represented.
 | `preview_loadout` | Plan an install or update and report diagnostics and scope impact. |
 | `apply_loadout` | Apply an accepted source preview with a bounded lock wait. |
 | `inspect_loadout` | Read the recorded source installation by bundle ID, `LoadoutLocation`, and state store. |
-| `recover_loadout` | Recover interrupted source writes at the recorded location. |
+| `recover_loadout` | Recover interrupted source and confirmation transactions at the recorded location. |
 | `preview_loadout_removal` | Propose source-free removal at the recorded location for `apply_loadout`. |
+| `inspect_loadout_activation` | Read the phase, settled token, retained runtime paths, and any error. |
+| `preview_loadout_confirmation` | Preview retirement for a token once all affected consumers have switched to the matching activation. |
+| `apply_loadout_confirmation` | Apply the preview and return a `LoadoutConfirmationResult` with lifecycle and activation observations. |
+
+`LoadoutActivationToken::new` reconstructs the token from its bundle ID,
+context digest, and activation ID. `LoadoutConfirmationPreview::lifecycle`
+supports ordinary summarization.
 
 See the [Loadout lifecycle](lifecycle.md#global-loadout-sources) for state and
 sync responsibilities and the [consumer example](examples.md#offer-a-global-loadout-source)

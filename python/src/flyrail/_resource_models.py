@@ -314,6 +314,80 @@ class Index:
                 refs.update(ref for ref, _ in generation.membership)
         return tuple(sorted(refs, key=lambda ref: str(ref.destination)))
 
+    @property
+    def incomplete(self) -> bool:
+        return self.pending is not None or self.previous is not None or bool(self.residual)
+
+
+class LoadoutActivationPhase(StrEnum):
+    UNTRACKED = "untracked"
+    PENDING = "pending"
+    CLEANUP_PENDING = "cleanup-pending"
+    CONFIRMED = "confirmed"
+
+
+Membership = tuple[tuple[ResourceRef, tuple[str, ...]], ...]
+
+
+def resource_order(ref: ResourceRef) -> bytes:
+    return ref.destination.as_posix().encode()
+
+
+@dataclass(frozen=True, slots=True)
+class LoadoutIndex:
+    index: Index
+    activation_id: str
+    phase: LoadoutActivationPhase
+    retained: Membership
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if type(self.index) is not Index or not isinstance(self.phase, LoadoutActivationPhase):
+            raise TypeError("invalid Loadout index or phase")
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("Loadout index schema must be 1")
+        hexadecimal(self.activation_id, 32)
+        if self.phase is LoadoutActivationPhase.UNTRACKED:
+            raise ValueError("untracked is not a persisted phase")
+        if self.phase is not LoadoutActivationPhase.PENDING and self.index.incomplete:
+            raise ValueError("Loadout cleanup requires settled source state")
+        if self.phase is LoadoutActivationPhase.CONFIRMED and self.retained:
+            raise ValueError("confirmed Loadout index has retained claims")
+        retained = tuple((ref, tuple(ids)) for ref, ids in self.retained)
+        destinations: list[bytes] = []
+        claim_ids: set[str] = set()
+        for ref, ids in retained:
+            if type(ref) is not ResourceRef:
+                raise TypeError("retained claims require resource references")
+            destinations.append(resource_order(ref))
+            if not ids or tuple(sorted(ids)) != ids:
+                raise ValueError("retained claims must be nonempty and ordered")
+            for identifier in ids:
+                hexadecimal(identifier)
+                if identifier in claim_ids:
+                    raise ValueError("duplicate retained claim")
+                claim_ids.add(identifier)
+        if destinations != sorted(set(destinations)):
+            raise ValueError("retained destinations must be unique and ordered")
+        object.__setattr__(self, "retained", retained)
+        if len({ref.destination for ref in self.resources}) != len(self.resources):
+            raise ValueError("Loadout index has conflicting resource kinds")
+
+    @property
+    def resources(self) -> tuple[ResourceRef, ...]:
+        return tuple(
+            sorted(
+                set(self.index.resources) | {ref for ref, _ in self.retained}, key=resource_order
+            )
+        )
+
+
+IndexRecord = Index | LoadoutIndex
+
+
+def source_index(record: IndexRecord | None) -> Index | None:
+    return record.index if isinstance(record, LoadoutIndex) else record
+
 
 @dataclass(frozen=True, slots=True)
 class Preparation:
@@ -341,6 +415,8 @@ for _cls in (
     Receipt,
     Generation,
     Index,
+    LoadoutActivationPhase,
+    LoadoutIndex,
     Preparation,
 ):
     register(_cls)

@@ -18,19 +18,29 @@ public func previewRemoval(bundleID: String, target: InstallationTarget,
 // swiftlint:disable:next function_parameter_count
 package func lifecyclePreview(bundleID: String, bundle: FlyrailBundle?, rendered: RenderedBundle,
                               target: InstallationTarget, acquisition: Acquisition,
-                              replaceModified: Bool) throws -> LifecyclePreview
+                              replaceModified: Bool, loadout: Bool = false,
+                              loadoutReads: [LoadoutRead] = []) throws -> LifecyclePreview
 {
     do {
         return try LifecyclePlanning.build(bundleID: bundleID, bundle: bundle, rendered: rendered, target: target,
-                                           acquisition: acquisition, replaceModified: replaceModified)
+                                           acquisition: acquisition, replaceModified: replaceModified, loadout: loadout,
+                                           loadoutReads: loadoutReads)
     } catch let error as TargetError {
         return try LifecyclePreview(bundleID: bundleID, bundle: bundle, rendered: rendered, target: target,
                                     acquisition: acquisition, replaceModified: replaceModified, index: nil,
-                                    generation: nil, resources: [], error: error)
+                                    generation: nil, resources: [], error: error,
+                                    loadoutPolicy: loadout ? .source([]) : nil)
     }
 }
 
 public func applyPreview(_ preview: LifecyclePreview, lockTimeout: Duration = .zero) -> InstallationResult {
+    guard preview.loadoutPolicy == nil, preview.indexRecord?.activation == nil else {
+        return InstallationInspection.rejected(preview, error: LoadoutRetention.directMutation(preview.target.store))
+    }
+    return applyLifecycle(preview, lockTimeout: lockTimeout)
+}
+
+package func applyLifecycle(_ preview: LifecyclePreview, lockTimeout: Duration) -> InstallationResult {
     if let error = preview.error {
         return InstallationInspection.failed(preview.bundleID, target: preview.target, error: error,
                                              notices: preview.rendered.notices)
@@ -42,12 +52,9 @@ public func applyPreview(_ preview: LifecyclePreview, lockTimeout: Duration = .z
     }
     do {
         try validateLockTimeout(lockTimeout)
-        _ = try LifecyclePlanning.fresh(preview, created: [])
-        let locks = try LifecycleExecution.locks(bundleID: preview.bundleID, target: preview.target,
-                                                 expected: preview.index, resources: preview.resources.map(\.resource),
-                                                 timeout: lockTimeout)
-        defer { locks.release() }
-        return try LifecycleExecution.run(preview, locks: locks)
+        return try LifecycleExecution.withPreviewLocks(preview, timeout: lockTimeout) {
+            try LifecycleExecution.run(preview, locks: $0)
+        }
     } catch {
         return InstallationInspection.failed(preview.bundleID, target: preview.target, error: error)
     }
@@ -114,7 +121,7 @@ public func recoverInstallation(bundleID: String, target: InstallationTarget,
                                   error: NativeTransactionExecution.detail(error))
     }
     do {
-        guard let index = try InstallationIndex.read(bundleID: bundleID, target: target) else {
+        guard let index = try InstallationIndex.readRecord(bundleID: bundleID, target: target) else {
             return try InstallationResult(status: .unchanged,
                                           observation: InstallationInspection.observe(
                                               bundleID: bundleID,
@@ -124,7 +131,8 @@ public func recoverInstallation(bundleID: String, target: InstallationTarget,
         let references = try LifecyclePlanning.references(.empty, index: index, target: target, bundle: nil,
                                                           group: NativeTransactionPlanning.group(.empty))
         let locks = try LifecycleExecution.locks(bundleID: bundleID, target: target, expected: index,
-                                                 resources: references, timeout: lockTimeout)
+                                                 resources: references, timeout: lockTimeout,
+                                                 metadataOnly: index.activation == nil ? [] : Set(references))
         defer { locks.release() }
         return try LifecycleExecution.recover(bundleID: bundleID, target: target, locks: locks)
     } catch {

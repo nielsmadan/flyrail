@@ -38,6 +38,10 @@ _TYPES: dict[str, Callable[..., object]] = {
 }
 
 
+class LoadoutIndexDecodeError(ValueError):
+    pass
+
+
 def register(cls: type[object]) -> None:
     _TYPES[cls.__name__] = cls
 
@@ -99,11 +103,18 @@ def encode(value: object) -> bytes:
 
 
 def decode(data: bytes) -> object:
+    wrapper = False
     try:
         raw = json.loads(data, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        wrapper = isinstance(raw, dict) and raw.get("type") == "LoadoutIndex"
         value = _decode(raw)
-        if record(value) != raw:
+        if record(value) != raw or (wrapper and encode(value) != data):
             raise ValueError("state record is not canonical")
         return value
     except (RecursionError, TypeError, KeyError, AttributeError) as error:
-        raise ValueError("invalid state record") from error
+        error_type = LoadoutIndexDecodeError if wrapper else ValueError
+        raise error_type("invalid state record") from error
+    except ValueError as error:
+        if wrapper:
+            raise LoadoutIndexDecodeError(str(error)) from error
+        raise

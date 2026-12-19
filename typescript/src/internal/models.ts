@@ -455,3 +455,13 @@ export interface AgentPresenceWire {
   readonly executable: string | null;
   readonly application: string | null;
 }
+export interface LoadoutActivationObservationWire {
+  readonly phase: 'untracked' | 'pending' | 'cleanup-pending' | 'confirmed';
+  readonly token: {
+    readonly bundleId: string;
+    readonly contextDigest: string;
+    readonly activationId: string;
+  } | null;
+  readonly retainedAssets: readonly string[];
+  readonly error: TargetErrorWire | null;
+}

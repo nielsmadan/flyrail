@@ -18,5 +18,6 @@ class CustomBuildHook(BuildHookInterface[SdistBuilderConfig]):
             "translations.json",
             "hooks.json",
             "loadout.json",
+            "loadout-activation.json",
         ):
             build_data["force_include"][str(fixtures / name)] = f"spec/fixtures/{name}"

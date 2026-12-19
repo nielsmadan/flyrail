@@ -8,24 +8,34 @@ use crate::configuration::{
     LifecyclePreview, ResourceObservation, ResourcePlan, ResourceResult,
 };
 use crate::editors::{Acquisition, EditStatus};
+use crate::loadout::ActivationPolicy;
+use crate::loadout::state::{
+    self as activation, DIRECT_MUTATION, RECOVER_ACTIVATION, generation_members,
+    has_resource_recovery, missing_receipt, protect_scopes, require_authority, scope_indexes,
+};
 use crate::models::OperationStatus;
 use crate::observation::failure;
 use crate::observations::{ErrorCode, TargetError};
 use crate::rendered::{DependencyMode, RenderedArtifact, RenderedBundle};
 use crate::resource_io::{error_detail, require, resource_ancestors};
-use crate::resource_models::{Ancestor, Generation, Index, Preparation, Receipt, ResourceRef};
+use crate::resource_models::{
+    Ancestor, Generation, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Preparation,
+    Receipt, ResourceRef,
+};
 use crate::resource_plan::{
-    artifact_claim, completed_index, expects_receipt, pending_index, plan_resource, resource,
-    summary,
+    ClaimChanges, artifact_claim, expects_receipt, pending_index, plan_resource, resource,
+    stored_receipt, summary, transaction_id,
 };
 use crate::resource_transaction::{
-    TransactionLocks, execute_transaction, pending_recovery, recover,
+    Admission, TransactionLocks, execute_transaction, index_completion, pending_recovery, recover,
 };
-use crate::state::{index_key, read_record, require_index, resource_key, store_failure};
+use crate::state::{
+    index_key, read_index, read_record, require_index, resource_key, store_failure, write_record,
+};
 use crate::stores::StateStore;
 use crate::validation::portable_path_key;
 use crate::values::ValueError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -69,45 +79,30 @@ fn invalid_state(error: &ValueError) -> TargetError {
     TargetError::new(ErrorCode::InvalidState, error.message(), None, None)
 }
 
-fn installation_key(identifier: &str, target: &InstallationTarget) -> String {
+pub(crate) fn installation_key(identifier: &str, target: &InstallationTarget) -> String {
     index_key(identifier, &target.context_digest())
 }
 
-fn installation_index(
+pub(crate) fn installation_index(
     identifier: &str,
     target: &InstallationTarget,
-) -> Result<Option<Index>, TargetError> {
-    let index: Option<Index> = read_record(
+) -> Result<Option<IndexRecord>, TargetError> {
+    read_index(
         target.store().as_ref(),
         &installation_key(identifier, target),
-        "Index",
-    )?;
-    if index.as_ref().is_some_and(|value| {
-        value.bundle_id() != identifier || value.context_digest() != target.context_digest()
-    }) {
-        return Err(index_failure(
-            target,
-            ErrorCode::InvalidState,
-            "installation index context disagrees",
-        ));
-    }
-    Ok(index)
-}
-
-fn missing_receipt(reference: &ResourceRef) -> TargetError {
-    failure(
-        ErrorCode::InvalidState,
-        "recorded ownership receipt is missing; restore metadata before retrying",
-        reference.destination(),
+        activation::is_loadout(target),
     )
 }
 
 fn check_receipt(
     store: &dyn StateStore,
-    index: Option<&Index>,
+    index: Option<&IndexRecord>,
     reference: &ResourceRef,
 ) -> Result<(), TargetError> {
-    if expects_receipt(index, reference)
+    if (expects_receipt(index.map(IndexRecord::index), reference)
+        || index
+            .and_then(IndexRecord::loadout)
+            .is_some_and(|record| record.retained().iter().any(|(held, _)| held == reference)))
         && read_record::<Receipt>(
             store,
             &resource_key(reference.destination(), "receipt"),
@@ -164,7 +159,7 @@ fn path_overlap(left: &Path, right: &Path) -> bool {
 
 fn references(
     rendered: &RenderedBundle,
-    index: Option<&Index>,
+    index: Option<&IndexRecord>,
     target: &InstallationTarget,
     bundle: Option<&Bundle>,
     resolved: Option<&HashMap<String, ResourceRef>>,
@@ -204,7 +199,7 @@ fn references(
             ));
     }
     let mut refs = resolved.values().cloned().collect::<Vec<_>>();
-    refs.extend(index.into_iter().flat_map(Index::resources).cloned());
+    refs.extend(index.into_iter().flat_map(IndexRecord::resources).cloned());
     crate::resource_plan::destination_order(&mut refs);
     refs.dedup();
     let mut destinations = HashSet::with_capacity(refs.len());
@@ -241,7 +236,7 @@ fn references(
 }
 
 #[allow(clippy::too_many_lines)]
-fn order_plans(
+pub(crate) fn order_plans(
     plans: Vec<ResourcePlan>,
     rendered: &RenderedBundle,
     by_id: &HashMap<String, ResourceRef>,
@@ -357,8 +352,13 @@ fn build_preview(
     target: &InstallationTarget,
     acquisition: Acquisition,
     replace_modified: bool,
+    loadout: bool,
 ) -> Result<LifecyclePreview, BuildError> {
     let index = installation_index(identifier, target)?;
+    let wrapper = index.as_ref().and_then(IndexRecord::loadout);
+    if wrapper.is_some() && !loadout {
+        return Err(index_failure(target, ErrorCode::Conflict, DIRECT_MUTATION).into());
+    }
     let resolved = rendered
         .artifacts()
         .iter()
@@ -472,31 +472,114 @@ fn build_preview(
             (key, values)
         })
         .collect::<HashMap<_, _>>();
-    let mut plans = refs
+    let store = target.store().as_ref();
+    let provenance = scope_indexes(store, identifier, &target.context_digest(), &refs)?;
+    let cleanup = wrapper.filter(|record| record.phase() == LoadoutActivationPhase::CleanupPending);
+    if cleanup.is_some() && has_resource_recovery(store, &refs)? {
+        return Err(
+            TargetError::new(ErrorCode::RecoveryNeeded, RECOVER_ACTIVATION, None, None).into(),
+        );
+    }
+    let (mut remaining, completed) = match cleanup {
+        Some(record) => activation::retained_state(record, target, &selected.keys().collect())?,
+        None => (Vec::new(), Vec::new()),
+    };
+    let snapshots = activation::snapshots(store, &refs, &completed)?;
+    if !loadout {
+        protect_scopes(
+            store,
+            &provenance,
+            snapshots
+                .iter()
+                .filter_map(|(_, state)| state.receipt.as_ref().map(|receipt| (receipt, None))),
+        )?;
+    }
+    let recovery = loadout
+        && snapshots
+            .iter()
+            .any(|(_, state)| !state.recovery_paths.is_empty());
+    if cleanup.is_none()
+        && !recovery
+        && let Some(record) = wrapper
+    {
+        (remaining, _) = activation::retained_state(record, target, &HashSet::new())?;
+    }
+    let source = if loadout && !recovery {
+        let desired = selected
+            .iter()
+            .flat_map(|(reference, artifacts)| {
+                artifacts.iter().map(|artifact| {
+                    artifact_claim(artifact)
+                        .and_then(|claim| claim.identity(&reference.recorded_authority()))
+                        .map(|id| ((reference.destination().to_path_buf(), id), artifact))
+                })
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        activation::source_claims(
+            identifier,
+            target,
+            index.as_ref(),
+            &snapshots,
+            &desired,
+            &normalized,
+            &stable,
+            replace_modified,
+            &remaining,
+        )?
+    } else {
+        activation::SourceClaims::default()
+    };
+    let retirements = source
+        .retirements
         .iter()
-        .map(|reference| {
+        .map(|(reference, ids)| (reference, ids.as_slice()))
+        .collect::<HashMap<_, _>>();
+    let mut plans = snapshots
+        .into_iter()
+        .map(|(reference, snapshot)| {
             plan_resource(
-                target.store().as_ref(),
-                reference,
+                store,
+                &reference,
                 identifier,
                 bundle,
                 rendered,
-                selected.get(reference).map_or(&[], Vec::as_slice),
+                selected.get(&reference).map_or(&[], Vec::as_slice),
                 acquisition,
                 replace_modified,
                 &normalized,
                 &stable,
+                snapshot,
+                if loadout {
+                    ClaimChanges::Exact(retirements.get(&reference).copied().unwrap_or(&[]))
+                } else {
+                    ClaimChanges::Direct
+                },
             )
             .map(|plan| {
-                if plan.previous().is_none() && expects_receipt(index.as_ref(), reference) {
-                    plan.with_error(missing_receipt(reference))
+                if plan.previous().is_none()
+                    && expects_receipt(index.as_ref().map(IndexRecord::index), &reference)
+                {
+                    plan.with_error(missing_receipt(&reference))
                 } else {
                     plan
                 }
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if !plans.iter().any(|plan| plan.error().is_some()) {
+    if loadout && !provenance.is_empty() {
+        protect_scopes(
+            store,
+            &provenance,
+            plans.iter().filter_map(|plan| {
+                plan.previous()
+                    .map(|receipt| (receipt, Some(plan.receipt())))
+            }),
+        )?;
+    }
+    if loadout && !recovery {
+        activation::protect_requirements(&source, &plans)?;
+    }
+    if !recovery && !plans.iter().any(|plan| plan.error().is_some()) {
         plans = order_plans(plans, rendered, &resolved)?;
     }
     let generation = if let Some(bundle) = bundle {
@@ -523,15 +606,24 @@ fn build_preview(
     } else {
         None
     };
-    let error = (!rendered.supported()).then(|| {
-        TargetError::new(
-            ErrorCode::Unsupported,
-            "rendered target has unsupported requirements",
+    let error = if recovery {
+        Some(TargetError::new(
+            ErrorCode::RecoveryNeeded,
+            RECOVER_ACTIVATION,
             None,
             None,
-        )
-    });
-    Ok(LifecyclePreview::new(
+        ))
+    } else {
+        (!rendered.supported()).then(|| {
+            TargetError::new(
+                ErrorCode::Unsupported,
+                "rendered target has unsupported requirements",
+                None,
+                None,
+            )
+        })
+    };
+    let mut plan = LifecyclePreview::new(
         identifier.to_owned(),
         bundle.cloned(),
         rendered.clone(),
@@ -542,7 +634,13 @@ fn build_preview(
         generation,
         plans,
         error,
-    ))
+    );
+    if loadout {
+        plan.loadout_policy = Some(ActivationPolicy::Source(source.retained));
+    }
+    plan.scope_indexes = provenance;
+    plan.completed_retirements = completed;
+    Ok(plan)
 }
 
 pub(crate) fn public_preview(
@@ -553,6 +651,44 @@ pub(crate) fn public_preview(
     acquisition: Acquisition,
     replace_modified: bool,
 ) -> Result<LifecyclePreview, ValueError> {
+    preview_with_policy(
+        identifier,
+        bundle,
+        rendered,
+        target,
+        acquisition,
+        replace_modified,
+        false,
+    )
+}
+
+pub(crate) fn preview_loadout_source(
+    identifier: &str,
+    bundle: Option<&Bundle>,
+    rendered: &RenderedBundle,
+    target: &InstallationTarget,
+    replace_modified: bool,
+) -> Result<LifecyclePreview, ValueError> {
+    preview_with_policy(
+        identifier,
+        bundle,
+        rendered,
+        target,
+        Acquisition::Conflict,
+        replace_modified,
+        true,
+    )
+}
+
+fn preview_with_policy(
+    identifier: &str,
+    bundle: Option<&Bundle>,
+    rendered: &RenderedBundle,
+    target: &InstallationTarget,
+    acquisition: Acquisition,
+    replace_modified: bool,
+    loadout: bool,
+) -> Result<LifecyclePreview, ValueError> {
     match build_preview(
         identifier,
         bundle,
@@ -560,22 +696,29 @@ pub(crate) fn public_preview(
         target,
         acquisition,
         replace_modified,
+        loadout,
     ) {
         Ok(preview) => Ok(preview),
         Err(error) => match error.into_value_error() {
             Ok(error) => Err(error),
-            Err(error) => Ok(LifecyclePreview::new(
-                identifier.to_owned(),
-                bundle.cloned(),
-                rendered.clone(),
-                target.clone(),
-                acquisition,
-                replace_modified,
-                None,
-                None,
-                Vec::new(),
-                Some(error),
-            )),
+            Err(error) => {
+                let mut plan = LifecyclePreview::new(
+                    identifier.to_owned(),
+                    bundle.cloned(),
+                    rendered.clone(),
+                    target.clone(),
+                    acquisition,
+                    replace_modified,
+                    None,
+                    None,
+                    Vec::new(),
+                    Some(error),
+                );
+                if loadout {
+                    plan.loadout_policy = Some(ActivationPolicy::Source(Vec::new()));
+                }
+                Ok(plan)
+            }
         },
     }
 }
@@ -608,88 +751,194 @@ fn public_summary(
 }
 
 pub(crate) fn inspect(bundle_id: &str, target: &InstallationTarget) -> InstallationObservation {
-    let mut resources = Vec::new();
-    let result = (|| {
-        let index = installation_index(bundle_id, target)?;
-        for reference in index.as_ref().into_iter().flat_map(Index::resources) {
-            let store = target.store().as_ref();
-            let item = check_receipt(store, index.as_ref(), reference)
-                .and_then(|()| public_summary(store, reference));
-            resources.push(match item {
-                Ok(item) => item,
-                Err(error) => ResourceObservation::failed(reference, error),
-            });
+    match installation_index(bundle_id, target) {
+        Ok(record) => inspect_record(bundle_id, target, record.as_ref()),
+        Err(error) => failed_observation(bundle_id, target, error),
+    }
+}
+
+pub(crate) fn failed_observation(
+    bundle_id: &str,
+    target: &InstallationTarget,
+    error: TargetError,
+) -> InstallationObservation {
+    InstallationObservation::new(
+        bundle_id.to_owned(),
+        target.clone(),
+        Vec::new(),
+        false,
+        false,
+        None,
+        None,
+        None,
+        Some(error),
+    )
+}
+
+pub(crate) fn inspect_record(
+    bundle_id: &str,
+    target: &InstallationTarget,
+    record: Option<&IndexRecord>,
+) -> InstallationObservation {
+    let index = record.map(IndexRecord::index);
+    let current = index.and_then(Index::current);
+    let pending = index.is_some_and(Index::incomplete);
+    let expected = generation_members(current);
+    let wrapper = record.and_then(IndexRecord::loadout);
+    let active_refs = wrapper
+        .and(current)
+        .into_iter()
+        .flat_map(Generation::membership)
+        .map(|(reference, _)| reference)
+        .collect::<HashSet<_>>();
+    let mut retained = HashMap::<PathBuf, HashSet<String>>::new();
+    if let Some(wrapper) = wrapper {
+        for (path, id) in activation::members(wrapper.retained()).difference(&expected) {
+            retained.entry(path.clone()).or_default().insert(id.clone());
         }
-        let current = index.as_ref().and_then(Index::current);
-        let pending = index.as_ref().is_some_and(|index| {
-            index.pending().is_some() || index.previous().is_some() || !index.residual().is_empty()
-        });
-        let actual = resources
-            .iter()
-            .flat_map(|resource| {
-                resource
-                    .claims()
-                    .iter()
-                    .filter(|claim| claim.bundle_id() == bundle_id)
-                    .map(|claim| {
-                        (
-                            resource.destination().to_path_buf(),
-                            claim.claim_id().to_owned(),
-                        )
+    }
+    let resources = index
+        .into_iter()
+        .flat_map(Index::resources)
+        .map(|reference| {
+            let store = target.store().as_ref();
+            let item = (|| {
+                check_receipt(store, record, reference)?;
+                if active_refs.contains(reference) {
+                    require_authority(store, reference)?;
+                }
+                public_summary(store, reference)
+            })();
+            match item {
+                Ok(item) => match retained.get(reference.destination()) {
+                    Some(ids) => item.without_retained(bundle_id, ids),
+                    None => item,
+                },
+                Err(error) => ResourceObservation::failed(reference, error),
+            }
+        })
+        .collect::<Vec<_>>();
+    let actual = resources
+        .iter()
+        .flat_map(|resource| {
+            resource
+                .claims()
+                .iter()
+                .filter(|claim| claim.bundle_id() == bundle_id)
+                .map(|claim| {
+                    (
+                        resource.destination().to_path_buf(),
+                        claim.claim_id().to_owned(),
+                    )
+                })
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let prefix = wrapper.map(|wrapper| activation::scope_prefix(wrapper.index().context_digest()));
+    let intact = resources.iter().all(|resource| {
+        resource.error().is_none()
+            && resource.recovery_paths().is_empty()
+            && resource
+                .claims()
+                .iter()
+                .filter(|claim| claim.bundle_id() == bundle_id)
+                .all(|claim| {
+                    current.is_some_and(|generation| {
+                        claim.version() == generation.version()
+                            && claim.bundle_digest() == generation.bundle_digest()
+                            && claim.render_digest() == generation.render_digest()
+                            && claim.status() == EditStatus::Current
+                            && prefix
+                                .as_ref()
+                                .is_none_or(|prefix| claim.artifact_id().starts_with(prefix))
                     })
-            })
-            .collect::<HashSet<_>>();
-        let expected = current
-            .into_iter()
-            .flat_map(Generation::membership)
-            .flat_map(|(reference, claims)| {
-                claims
-                    .iter()
-                    .cloned()
-                    .map(|claim| (reference.destination().to_path_buf(), claim))
-            })
-            .collect::<HashSet<_>>();
-        let intact = resources.iter().all(|resource| {
-            resource.error().is_none()
-                && resource.recovery_paths().is_empty()
-                && resource
-                    .claims()
-                    .iter()
-                    .filter(|claim| claim.bundle_id() == bundle_id)
-                    .all(|claim| {
-                        current.is_some_and(|generation| {
-                            claim.version() == generation.version()
-                                && claim.bundle_digest() == generation.bundle_digest()
-                                && claim.render_digest() == generation.render_digest()
-                                && claim.status() == EditStatus::Current
-                        })
-                    })
-        });
-        Ok::<_, TargetError>(InstallationObservation::new(
-            bundle_id.to_owned(),
-            target.clone(),
-            resources.clone(),
-            current.is_some() && !pending && intact && actual == expected,
-            pending,
-            current.map(|value| value.version().to_owned()),
-            current.map(|value| value.bundle_digest().to_owned()),
-            current.map(|value| value.render_digest().to_owned()),
-            None,
-        ))
-    })();
-    result.unwrap_or_else(|error| {
-        InstallationObservation::new(
-            bundle_id.to_owned(),
-            target.clone(),
-            resources,
-            false,
-            false,
-            None,
-            None,
-            None,
-            Some(error),
-        )
-    })
+                })
+    });
+    InstallationObservation::new(
+        bundle_id.to_owned(),
+        target.clone(),
+        resources,
+        current.is_some() && !pending && intact && actual == expected,
+        pending,
+        current.map(|value| value.version().to_owned()),
+        current.map(|value| value.bundle_digest().to_owned()),
+        current.map(|value| value.render_digest().to_owned()),
+        None,
+    )
+}
+
+pub(crate) fn recorded_references(
+    record: Option<&IndexRecord>,
+    target: &InstallationTarget,
+) -> Result<Vec<ResourceRef>, TargetError> {
+    references(&RenderedBundle::empty(), record, target, None, None).map_err(build_failure)
+}
+
+fn preview_references(preview: &LifecyclePreview) -> Vec<ResourceRef> {
+    preview
+        .resources()
+        .iter()
+        .map(ResourcePlan::resource)
+        .chain(preview.completed_retirements.iter().map(Receipt::resource))
+        .cloned()
+        .collect()
+}
+
+fn require_preconditions(preview: &LifecyclePreview) -> Result<(), TargetError> {
+    let target = preview.target();
+    let store = target.store().as_ref();
+    require_index(
+        store,
+        &installation_key(preview.bundle_id(), target),
+        preview.index_record(),
+    )?;
+    let refs = preview_references(preview);
+    let indexes = scope_indexes(store, preview.bundle_id(), &target.context_digest(), &refs)?;
+    if indexes != preview.scope_indexes {
+        return Err(index_failure(
+            target,
+            ErrorCode::ConcurrentChange,
+            "preview Loadout ownership changed",
+        ));
+    }
+    if !indexes.is_empty() && !matches!(&preview.loadout_policy, Some(ActivationPolicy::Confirm(_)))
+    {
+        let source = matches!(&preview.loadout_policy, Some(ActivationPolicy::Source(_)));
+        protect_scopes(
+            store,
+            &indexes,
+            preview.resources().iter().filter_map(|plan| {
+                plan.previous()
+                    .map(|receipt| (receipt, source.then(|| plan.receipt())))
+            }),
+        )?;
+    }
+    if preview.loadout_policy.is_some()
+        && let Some(record) = preview.index_record()
+    {
+        let recorded = record.resources().into_iter().collect::<HashSet<_>>();
+        for plan in preview.resources() {
+            if plan.previous().is_some() && recorded.contains(plan.resource()) {
+                require_authority(store, plan.resource())?;
+            }
+        }
+    }
+    for receipt in &preview.completed_retirements {
+        let reference = receipt.resource();
+        let stored = store
+            .read(&resource_key(reference.destination(), "receipt"))
+            .map_err(store_failure)?;
+        if stored != Some(encode(receipt))
+            || has_resource_recovery(store, std::slice::from_ref(reference))?
+        {
+            return Err(failure(
+                ErrorCode::ConcurrentChange,
+                "preview retirement evidence changed",
+                reference.destination(),
+            ));
+        }
+        require_authority(store, reference)?;
+    }
+    Ok(())
 }
 
 fn fresh(
@@ -699,13 +948,9 @@ fn fresh(
     for condition in &preview.read_preconditions {
         condition.require()?;
     }
+    require_preconditions(preview)?;
     let target = preview.target();
     let store = target.store().as_ref();
-    require_index(
-        store,
-        &installation_key(preview.bundle_id(), target),
-        preview.index(),
-    )?;
     let resources = preview
         .resources()
         .iter()
@@ -804,30 +1049,200 @@ fn recovery_paths(
 fn acquire_transaction_locks<'a>(
     identifier: &str,
     target: &'a InstallationTarget,
-    expected_index: Option<&Index>,
     references: &[ResourceRef],
+    admission: Admission<'_>,
     timeout: Duration,
+    validate_index: impl FnOnce() -> Result<(), TargetError>,
+    validate_resources: impl FnOnce() -> Result<(), TargetError>,
 ) -> Result<TransactionLocks<'a>, TargetError> {
-    TransactionLocks::acquire_after_index_validation(
+    TransactionLocks::acquire_checked(
         target.store().as_ref(),
         &installation_key(identifier, target),
         references,
+        admission,
         timeout,
-        || {
-            if installation_index(identifier, target)?.as_ref() != expected_index {
-                return Err(index_failure(
-                    target,
-                    ErrorCode::ConcurrentChange,
-                    "index changed while acquiring locks",
-                ));
-            }
-            Ok(())
-        },
+        validate_index,
+        validate_resources,
     )
 }
 
+fn require_locked_index(
+    identifier: &str,
+    target: &InstallationTarget,
+    expected: Option<&IndexRecord>,
+) -> Result<Option<IndexRecord>, TargetError> {
+    let observed = installation_index(identifier, target)?;
+    if observed.as_ref() != expected {
+        return Err(index_failure(
+            target,
+            ErrorCode::ConcurrentChange,
+            "index changed while acquiring locks",
+        ));
+    }
+    Ok(observed)
+}
+
+pub(crate) fn lock_preview<'a>(
+    preview: &'a LifecyclePreview,
+    timeout: Duration,
+    observed_index: &mut Option<IndexRecord>,
+) -> Result<TransactionLocks<'a>, TargetError> {
+    fresh(preview, &[])?;
+    let completed = preview
+        .completed_retirements
+        .iter()
+        .map(|receipt| receipt.resource().clone())
+        .collect::<Vec<_>>();
+    let admission = if preview.loadout_policy.is_some() || !preview.scope_indexes.is_empty() {
+        Admission::Checked(&completed)
+    } else {
+        Admission::Incremental
+    };
+    acquire_transaction_locks(
+        preview.bundle_id(),
+        preview.target(),
+        &preview_references(preview),
+        admission,
+        timeout,
+        || {
+            *observed_index = require_locked_index(
+                preview.bundle_id(),
+                preview.target(),
+                preview.index_record(),
+            )?;
+            Ok(())
+        },
+        || require_preconditions(preview),
+    )
+}
+
+fn pending_source_index(
+    preview: &LifecyclePreview,
+    refs: Vec<ResourceRef>,
+    loadout: bool,
+) -> Result<Index, ValueError> {
+    let index = preview.index();
+    let context_digest = preview.target().context_digest();
+    if let Some(index) = index.filter(|_| loadout) {
+        return Index::new(
+            preview.bundle_id().to_owned(),
+            context_digest,
+            index.current().cloned(),
+            preview.generation().cloned(),
+            activation::admission_previous(index, preview.resources())?,
+            refs,
+            2,
+        );
+    }
+    pending_index(
+        preview.bundle_id(),
+        &context_digest,
+        index,
+        preview.generation().cloned(),
+        refs,
+    )
+}
+
+fn transition(
+    preview: &LifecyclePreview,
+) -> Result<Option<(IndexRecord, IndexRecord)>, TargetError> {
+    let target = preview.target();
+    let record = preview.index_record();
+    let wrapper = record.and_then(IndexRecord::loadout);
+    let invalid =
+        |error: ValueError| index_failure(target, ErrorCode::InvalidState, error.message());
+    if let Some(ActivationPolicy::Confirm(token)) = &preview.loadout_policy {
+        let held = wrapper
+            .filter(|record| token.matches_record(record))
+            .ok_or_else(|| index_failure(target, ErrorCode::Conflict, DIRECT_MUTATION))?;
+        if held.phase() == LoadoutActivationPhase::Confirmed {
+            return Ok(None);
+        }
+        let pending = IndexRecord::Loadout(
+            LoadoutIndex::new(
+                held.index().clone(),
+                held.activation_id().to_owned(),
+                LoadoutActivationPhase::CleanupPending,
+                held.retained().to_vec(),
+                1,
+            )
+            .map_err(invalid)?,
+        );
+        let completed = index_completion(&pending).map_err(invalid)?;
+        return Ok(Some((pending, completed)));
+    }
+    let retention = match &preview.loadout_policy {
+        Some(ActivationPolicy::Source(retained)) => Some(retained),
+        _ if wrapper.is_some() => {
+            return Err(index_failure(target, ErrorCode::Conflict, DIRECT_MUTATION));
+        }
+        _ => None,
+    };
+    let migrating = retention.is_some() && matches!(record, Some(IndexRecord::Source(_)));
+    let unchanged = preview.resources().iter().all(unchanged_plan);
+    if unchanged
+        && (preview.index().is_some_and(|index| {
+            index.current() == preview.generation() && !index.incomplete() && !migrating
+        }) || (record.is_none() && preview.bundle().is_none()))
+    {
+        return Ok(None);
+    }
+    let sources = wrapper.map(|record| {
+        record
+            .index()
+            .resources()
+            .into_iter()
+            .chain(
+                preview
+                    .generation()
+                    .into_iter()
+                    .flat_map(Generation::membership)
+                    .map(|(reference, _)| reference),
+            )
+            .collect::<HashSet<_>>()
+    });
+    let refs = preview
+        .resources()
+        .iter()
+        .filter(|plan| {
+            sources
+                .as_ref()
+                .is_none_or(|sources| sources.contains(plan.resource()) || !unchanged_plan(plan))
+        })
+        .map(|plan| plan.resource().clone())
+        .collect();
+    let nested = pending_source_index(preview, refs, retention.is_some()).map_err(invalid)?;
+    let pending = match retention {
+        Some(retained) => {
+            let nonce = transaction_id().map_err(|error| {
+                index_failure(target, ErrorCode::InvalidState, &error.to_string())
+            })?;
+            IndexRecord::Loadout(
+                LoadoutIndex::new(
+                    nested,
+                    nonce,
+                    LoadoutActivationPhase::Pending,
+                    retained.clone(),
+                    1,
+                )
+                .map_err(invalid)?,
+            )
+        }
+        None => IndexRecord::Source(nested),
+    };
+    let completed = index_completion(&pending).map_err(invalid)?;
+    Ok(Some((pending, completed)))
+}
+
+fn unchanged_plan(plan: &ResourcePlan) -> bool {
+    plan.before() == plan.after() && plan.previous() == Some(plan.receipt())
+}
+
 #[allow(clippy::too_many_lines)]
-fn run_locked(preview: &LifecyclePreview, locks: &TransactionLocks<'_>) -> InstallationResult {
+pub(crate) fn run_locked(
+    preview: &LifecyclePreview,
+    locks: &TransactionLocks<'_>,
+) -> InstallationResult {
     let identifier = preview.bundle_id();
     let target = preview.target();
     let initial_error = preview.error().cloned().or_else(|| {
@@ -862,74 +1277,26 @@ fn run_locked(preview: &LifecyclePreview, locks: &TransactionLocks<'_>) -> Insta
             return failed_result(identifier, target, error, Vec::new());
         }
     };
-    let unchanged = refreshed
-        .resources()
-        .iter()
-        .all(|plan| plan.before() == plan.after() && plan.previous() == Some(plan.receipt()));
-    if unchanged
-        && refreshed.index().is_some_and(|index| {
-            index.current() == refreshed.generation()
-                && index.pending().is_none()
-                && index.residual().is_empty()
-        })
-    {
-        return InstallationResult::new(
-            OperationStatus::Unchanged,
-            inspect(identifier, target),
-            Vec::new(),
-            None,
-            refreshed.rendered().notices().to_vec(),
-        );
-    }
-    if unchanged && refreshed.index().is_none() && refreshed.bundle().is_none() {
-        return InstallationResult::new(
-            OperationStatus::Unchanged,
-            inspect(identifier, target),
-            Vec::new(),
-            None,
-            Vec::new(),
-        );
-    }
-    let pending = match pending_index(
-        identifier,
-        &target.context_digest(),
-        refreshed.index(),
-        refreshed.generation().cloned(),
-        refreshed
-            .resources()
-            .iter()
-            .map(|plan| plan.resource().clone())
-            .collect(),
-    ) {
-        Ok(value) => value,
-        Err(error) => {
-            return failed_result(
-                identifier,
-                target,
-                index_failure(target, ErrorCode::InvalidState, error.message()),
+    let (pending, completed) = match transition(&refreshed) {
+        Ok(Some(records)) => records,
+        Ok(None) => {
+            return InstallationResult::new(
+                OperationStatus::Unchanged,
+                inspect(identifier, target),
                 Vec::new(),
+                None,
+                refreshed.rendered().notices().to_vec(),
             );
         }
+        Err(error) => return failed_result(identifier, target, error, Vec::new()),
     };
-    let completed = match completed_index(
-        identifier,
-        &target.context_digest(),
-        refreshed.generation().cloned(),
-    ) {
-        Ok(value) => value,
-        Err(error) => {
-            return failed_result(
-                identifier,
-                target,
-                index_failure(target, ErrorCode::InvalidState, error.message()),
-                Vec::new(),
-            );
-        }
-    };
+    if !crate::cancellation::begin_commit() {
+        return cancelled_result(identifier, target);
+    }
     let outcome = match execute_transaction(
         locks,
         refreshed.resources(),
-        refreshed.index(),
+        refreshed.index_record(),
         &pending,
         &completed,
         &refreshed.read_preconditions,
@@ -1001,6 +1368,47 @@ fn run_locked(preview: &LifecyclePreview, locks: &TransactionLocks<'_>) -> Insta
 }
 
 pub(crate) fn apply(preview: &LifecyclePreview, timeout: Duration) -> InstallationResult {
+    if preview.loadout_policy.is_some()
+        || preview
+            .index_record()
+            .and_then(IndexRecord::loadout)
+            .is_some()
+    {
+        return rejected_preview(
+            preview,
+            index_failure(preview.target(), ErrorCode::Conflict, DIRECT_MUTATION),
+        );
+    }
+    apply_authorized(preview, timeout)
+}
+
+pub(crate) fn apply_loadout_source(
+    preview: &LifecyclePreview,
+    timeout: Duration,
+) -> InstallationResult {
+    if !matches!(&preview.loadout_policy, Some(ActivationPolicy::Source(_))) {
+        return rejected_preview(
+            preview,
+            index_failure(preview.target(), ErrorCode::Conflict, DIRECT_MUTATION),
+        );
+    }
+    apply_authorized(preview, timeout)
+}
+
+pub(crate) fn rejected_preview(
+    preview: &LifecyclePreview,
+    error: TargetError,
+) -> InstallationResult {
+    InstallationResult::new(
+        OperationStatus::Failed,
+        failed_observation(preview.bundle_id(), preview.target(), error.clone()),
+        Vec::new(),
+        Some(error),
+        Vec::new(),
+    )
+}
+
+fn apply_authorized(preview: &LifecyclePreview, timeout: Duration) -> InstallationResult {
     if let Some(error) = preview.error() {
         return failed_result(
             preview.bundle_id(),
@@ -1012,27 +1420,8 @@ pub(crate) fn apply(preview: &LifecyclePreview, timeout: Duration) -> Installati
     if !preview.rendered().supported() {
         return unsupported_result(preview.bundle_id(), preview.rendered(), preview.target());
     }
-    if let Err(error) = fresh(preview, &[]) {
-        return failed_result(preview.bundle_id(), preview.target(), error, Vec::new());
-    }
-    let references = preview
-        .resources()
-        .iter()
-        .map(|plan| plan.resource().clone())
-        .collect::<Vec<_>>();
-    match acquire_transaction_locks(
-        preview.bundle_id(),
-        preview.target(),
-        preview.index(),
-        &references,
-        timeout,
-    ) {
-        Ok(locks) => {
-            if !crate::cancellation::begin_commit() {
-                return cancelled_result(preview.bundle_id(), preview.target());
-            }
-            run_locked(preview, &locks)
-        }
+    match lock_preview(preview, timeout, &mut None) {
+        Ok(locks) => run_locked(preview, &locks),
         Err(error) => failed_result(preview.bundle_id(), preview.target(), error, Vec::new()),
     }
 }
@@ -1072,7 +1461,7 @@ fn unsupported_result(
 fn recover_locked(
     identifier: &str,
     target: &InstallationTarget,
-    index: Option<&Index>,
+    index: Option<&IndexRecord>,
     references: &[ResourceRef],
     locks: &TransactionLocks<'_>,
 ) -> InstallationResult {
@@ -1133,9 +1522,29 @@ fn recover_locked(
             Vec::new(),
         ));
     }
-    let changed = results
+    let mut changed = results
         .iter()
         .any(|result| result.status() == OperationStatus::Applied);
+    if let Some(record) = index.and_then(IndexRecord::loadout)
+        && record.phase() == LoadoutActivationPhase::CleanupPending
+    {
+        match reconcile_cleanup(target, record, references) {
+            Ok(reconciled) => changed |= reconciled,
+            Err(error) => {
+                return InstallationResult::new(
+                    if changed {
+                        OperationStatus::Partial
+                    } else {
+                        OperationStatus::Failed
+                    },
+                    inspect(identifier, target),
+                    results,
+                    Some(error),
+                    Vec::new(),
+                );
+            }
+        }
+    }
     InstallationResult::new(
         if changed {
             OperationStatus::Applied
@@ -1147,6 +1556,59 @@ fn recover_locked(
         None,
         Vec::new(),
     )
+}
+
+fn reconcile_cleanup(
+    target: &InstallationTarget,
+    record: &LoadoutIndex,
+    references: &[ResourceRef],
+) -> Result<bool, TargetError> {
+    let store = target.store().as_ref();
+    let (mut retained, completed) = activation::retained_state(record, target, &HashSet::new())?;
+    for reference in references {
+        if !completed
+            .iter()
+            .any(|receipt| receipt.resource() == reference)
+        {
+            crate::resource_io::validate_kind(reference)?;
+        }
+    }
+    let snapshots = activation::snapshots(store, references, &completed)?;
+    let retireable =
+        activation::settled_claims(record.index(), target, &snapshots, &retained, true)?;
+    let phase = if retireable.is_empty() {
+        retained.clear();
+        LoadoutActivationPhase::Confirmed
+    } else {
+        LoadoutActivationPhase::CleanupPending
+    };
+    if phase == record.phase() && retained == record.retained() {
+        return Ok(false);
+    }
+    let reconciled = LoadoutIndex::new(
+        record.index().clone(),
+        record.activation_id().to_owned(),
+        phase,
+        retained,
+        1,
+    )
+    .map_err(|error| invalid_state(&error))?;
+    if !crate::cancellation::begin_commit() {
+        return Err(TargetError::new(
+            ErrorCode::Busy,
+            crate::cancellation::Cancelled.to_string(),
+            None,
+            None,
+        ));
+    }
+    crate::cancellation::mark_committed();
+    write_record(
+        store,
+        &installation_key(record.index().bundle_id(), target),
+        &reconciled,
+        Some(record),
+    )?;
+    Ok(true)
 }
 
 pub(crate) fn recover_installation(
@@ -1167,17 +1629,44 @@ pub(crate) fn recover_installation(
             Vec::new(),
         );
     };
-    let references = match references(
-        &RenderedBundle::empty(),
-        Some(index_value),
-        target,
-        None,
-        None,
-    ) {
+    let references = match recorded_references(Some(index_value), target) {
         Ok(value) => value,
-        Err(error) => return failed_result(identifier, target, build_failure(error), Vec::new()),
+        Err(error) => return failed_result(identifier, target, error, Vec::new()),
     };
-    match acquire_transaction_locks(identifier, target, index.as_ref(), &references, timeout) {
+    let wrapper = index_value.loadout();
+    let cleanup =
+        wrapper.is_some_and(|record| record.phase() == LoadoutActivationPhase::CleanupPending);
+    let admission = if cleanup {
+        Admission::Checked(&references)
+    } else if wrapper.is_some() {
+        Admission::Checked(&[])
+    } else {
+        Admission::Incremental
+    };
+    let store = target.store().as_ref();
+    let check = || {
+        if let Some(wrapper) = wrapper {
+            if !cleanup {
+                activation::retained_state(wrapper, target, &HashSet::new())?;
+            }
+            for reference in &references {
+                check_receipt(store, index.as_ref(), reference)?;
+                if stored_receipt(store, reference)?.is_some() {
+                    require_authority(store, reference)?;
+                }
+            }
+        }
+        Ok(())
+    };
+    match acquire_transaction_locks(
+        identifier,
+        target,
+        &references,
+        admission,
+        timeout,
+        || require_locked_index(identifier, target, index.as_ref()).map(drop),
+        check,
+    ) {
         Ok(locks) => {
             if !crate::cancellation::begin_commit() {
                 return cancelled_result(identifier, target);
@@ -1204,12 +1693,59 @@ pub(crate) fn synchronize(
         Ok(value) => value,
         Err(error) => return failed_result(identifier, target, error, Vec::new()),
     };
+    if index.as_ref().and_then(IndexRecord::loadout).is_some() {
+        return failed_result(
+            identifier,
+            target,
+            index_failure(target, ErrorCode::Conflict, DIRECT_MUTATION),
+            Vec::new(),
+        );
+    }
     let refs = match references(rendered, index.as_ref(), target, bundle, None) {
         Ok(value) => value,
         Err(error) => return failed_result(identifier, target, build_failure(error), Vec::new()),
     };
-    let locks = match acquire_transaction_locks(identifier, target, index.as_ref(), &refs, timeout)
-    {
+    let store = target.store().as_ref();
+    let digest = target.context_digest();
+    let provenance = match scope_indexes(store, identifier, &digest, &refs) {
+        Ok(value) => value,
+        Err(error) => return failed_result(identifier, target, error, Vec::new()),
+    };
+    let check = || {
+        if scope_indexes(store, identifier, &digest, &refs)? != provenance {
+            return Err(index_failure(
+                target,
+                ErrorCode::ConcurrentChange,
+                "preview Loadout ownership changed",
+            ));
+        }
+        if !provenance.is_empty() {
+            let receipts = refs
+                .iter()
+                .map(|reference| stored_receipt(store, reference))
+                .collect::<Result<Vec<_>, _>>()?;
+            protect_scopes(
+                store,
+                &provenance,
+                receipts.iter().flatten().map(|receipt| (receipt, None)),
+            )?;
+        }
+        Ok(())
+    };
+    let admission = if provenance.is_empty() {
+        Admission::Incremental
+    } else {
+        Admission::Checked(&[])
+    };
+    let locks = match acquire_transaction_locks(
+        identifier,
+        target,
+        &refs,
+        admission,
+        timeout,
+        || require_locked_index(identifier, target, index.as_ref()).map(drop),
+        check,
+    ) {
         Ok(value) => value,
         Err(error) => return failed_result(identifier, target, error, Vec::new()),
     };
@@ -1227,6 +1763,7 @@ pub(crate) fn synchronize(
         target,
         acquisition,
         replace_modified,
+        false,
     ) {
         Ok(value) => value,
         Err(error) => return failed_result(identifier, target, build_failure(error), Vec::new()),

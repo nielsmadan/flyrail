@@ -5,7 +5,7 @@ use crate::loadout::ReadPrecondition;
 use crate::models::OperationStatus;
 use crate::observations::TargetError;
 use crate::rendered::{Notice, RenderedBundle};
-use crate::resource_models::{Generation, Index, ResourceRef, digest};
+use crate::resource_models::{Generation, Index, IndexRecord, Receipt, ResourceRef, digest};
 use crate::stores::StateStore;
 use crate::validation::validate_identifier;
 use crate::values::ValueError;
@@ -204,6 +204,12 @@ impl ResourceObservation {
     pub fn recovery_paths(&self) -> &[PathBuf] {
         &self.recovery_paths
     }
+
+    pub(crate) fn without_retained(mut self, bundle_id: &str, ids: &HashSet<String>) -> Self {
+        self.claims
+            .retain(|claim| claim.bundle_id() != bundle_id || !ids.contains(claim.claim_id()));
+        self
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -373,11 +379,14 @@ pub struct LifecyclePreview {
     target: InstallationTarget,
     acquisition: Acquisition,
     replace_modified: bool,
-    index: Option<Index>,
+    index: Option<IndexRecord>,
     generation: Option<Generation>,
     resources: Vec<ResourcePlan>,
     error: Option<TargetError>,
     pub(crate) read_preconditions: Vec<ReadPrecondition>,
+    pub(crate) loadout_policy: Option<crate::loadout::ActivationPolicy>,
+    pub(crate) scope_indexes: crate::loadout::ScopeIndexes,
+    pub(crate) completed_retirements: Vec<Receipt>,
 }
 
 impl LifecyclePreview {
@@ -389,7 +398,7 @@ impl LifecyclePreview {
         target: InstallationTarget,
         acquisition: Acquisition,
         replace_modified: bool,
-        index: Option<Index>,
+        index: Option<IndexRecord>,
         generation: Option<Generation>,
         resources: Vec<ResourcePlan>,
         error: Option<TargetError>,
@@ -406,6 +415,9 @@ impl LifecyclePreview {
             resources,
             error,
             read_preconditions: Vec::new(),
+            loadout_policy: None,
+            scope_indexes: Vec::new(),
+            completed_retirements: Vec::new(),
         }
     }
 
@@ -436,6 +448,12 @@ impl LifecyclePreview {
         self.replace_modified
     }
     pub const fn index(&self) -> Option<&Index> {
+        match &self.index {
+            Some(record) => Some(record.index()),
+            None => None,
+        }
+    }
+    pub(crate) const fn index_record(&self) -> Option<&IndexRecord> {
         self.index.as_ref()
     }
     pub const fn generation(&self) -> Option<&Generation> {
@@ -456,11 +474,6 @@ impl LifecyclePreview {
 
     pub(crate) fn with_read_preconditions(mut self, conditions: Vec<ReadPrecondition>) -> Self {
         self.read_preconditions = conditions;
-        self
-    }
-
-    pub(crate) fn with_error(mut self, error: TargetError) -> Self {
-        self.error = Some(error);
         self
     }
 }

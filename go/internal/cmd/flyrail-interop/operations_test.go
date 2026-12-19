@@ -36,20 +36,25 @@ func errorMessage(t *testing.T, stdout string) string {
 	return message
 }
 
-func sourceOptionCases(t *testing.T) [][2]string {
+func interopFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "spec", "fixtures", "interop-source-options.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "spec", "fixtures", name))
 	if os.IsNotExist(err) {
 		if os.Getenv("FLYRAIL_REQUIRE_FIXTURES") == "1" {
-			t.Fatal("fixture interop-source-options.json is required but missing")
+			t.Fatalf("fixture %s is required but missing", name)
 		}
-		t.Skip("skipping: spec fixture interop-source-options.json is not available")
+		t.Skipf("skipping: spec fixture %s is not available", name)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data
+}
+
+func sourceOptionCases(t *testing.T) [][2]string {
+	t.Helper()
 	var document struct{ Cases [][2]string }
-	if err := json.Unmarshal(data, &document); err != nil {
+	if err := json.Unmarshal(interopFixture(t, "interop-source-options.json"), &document); err != nil {
 		t.Fatal(err)
 	}
 	return document.Cases
@@ -225,6 +230,47 @@ func TestEncodeReportsFailuresOnStandardError(t *testing.T) {
 	code, stdout, stderr := runWithInput(strings.Repeat(" ", maxStateInput+1), "encode")
 	if code != 1 || stdout != "" || stderr != "JSON input exceeds the byte limit\n" {
 		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestEncodeLoadoutActivationIndexVectors(t *testing.T) {
+	var fixture struct {
+		Records []struct {
+			Name   string
+			Decode *string
+			UTF8   string
+		}
+	}
+	if err := json.Unmarshal(interopFixture(t, "loadout-activation.json"), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, vector := range fixture.Records {
+		t.Run(vector.Name, func(t *testing.T) {
+			tag := "LoadoutIndex"
+			if vector.Decode != nil {
+				tag = *vector.Decode
+			}
+			for _, args := range [][]string{{"encode"}, {"encode", "--type", tag}} {
+				code, stdout, stderr := runWithInput(vector.UTF8, args...)
+				if vector.Decode == nil {
+					if code != 1 || stdout != "" || stderr == "" {
+						t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+					}
+					if vector.Name == "missing-final-lf" && stderr != "state record is not canonical\n" {
+						t.Errorf("%v: missing LF diagnostic %q", args, stderr)
+					}
+				} else if code != 0 || stdout != vector.UTF8 || stderr != "" {
+					t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+				}
+			}
+			if tag == "Index" {
+				legacy := strings.TrimSuffix(vector.UTF8, "\n")
+				code, stdout, stderr := runWithInput(legacy, "encode", "--type", tag)
+				if code != 0 || stdout != vector.UTF8 || stderr != "" {
+					t.Errorf("legacy index without LF: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+				}
+			}
+		})
 	}
 }
 

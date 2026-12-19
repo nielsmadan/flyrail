@@ -168,6 +168,21 @@ jobs:
           python/.venv/bin/python -B go/scripts/check_transaction_interop.py
           python/.venv/bin/python -B go/scripts/check_native_interop.py
 
+      - name: Verify Go and Python Loadout activation interop
+        working-directory: release-source
+        run: |
+          mkdir -p .cache/go/bin
+          (cd go && go build -o ../.cache/go/bin/flyrail-interop ./internal/cmd/flyrail-interop)
+          evidence="$(mktemp -d .cache/go/loadout-activation.XXXXXX)"
+          drivers=(
+            --activation-driver 'go=[".cache/go/bin/flyrail-interop","loadout-activation"]'
+            --activation-driver 'python=["python/.venv/bin/python","-B","python/tests/loadout_activation_driver.py"]'
+          )
+          python/.venv/bin/python -B spec/check_loadout_interop.py --check-activation-fixture \
+            "${drivers[@]}" --evidence "$evidence/handoff"
+          python/.venv/bin/python -B spec/check_loadout_interop.py --activation-mode compare \
+            "${drivers[@]}" --evidence "$evidence/compare"
+
       - name: Verify extracted module
         working-directory: release-source
         run: |

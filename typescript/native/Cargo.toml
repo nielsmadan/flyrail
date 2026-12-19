@@ -12,7 +12,7 @@ doctest = false
 bench = false
 
 [features]
-test-seams = []
+test-seams = ["flyrail/interop-test-seams"]
 
 [dependencies]
 flyrail = { path = "../../rust" }

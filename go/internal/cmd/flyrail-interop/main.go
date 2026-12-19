@@ -10,7 +10,7 @@ import (
 	"github.com/nielsmadan/flyrail/go/internal/jsonx"
 )
 
-const usage = "usage: flyrail-interop differential|edits|encode|write|install|update|inspect|remove|recover|records|hold|observe [options]"
+const usage = "usage: flyrail-interop differential|edits|encode|write|install|update|inspect|remove|recover|records|hold|observe|loadout-activation [options]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))

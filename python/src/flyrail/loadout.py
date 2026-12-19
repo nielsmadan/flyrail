@@ -1,8 +1,24 @@
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 
+from flyrail._lifecycle import (
+    _index,
+    _installation_state,
+    _order,
+    _references,
+    _run,
+    _timeout,
+    apply_loadout_source,
+    error_detail,
+    has_resource_recovery,
+    locked_preview,
+    preview_loadout_source,
+    rejected_loadout_preview,
+    resource_locks,
+)
 from flyrail._loadout_manifest import (
     HARNESS_NAMES,
     Inputs,
@@ -25,31 +41,58 @@ from flyrail._loadout_render import (
     hooks_supported,
     required_slices,
 )
+from flyrail._loadout_state import (
+    MUTABLE_REQUIREMENT,
+    RECOVER_ACTIVATION,
+    SCOPE_OWNERSHIP,
+    Snapshots,
+    retained_state,
+    scope_indexes,
+    scope_prefix,
+    settled_claims,
+)
 from flyrail._observation import ObservationFailure
 from flyrail._read_preconditions import ReadPrecondition
+from flyrail._resource_io import failure
+from flyrail._resource_models import (
+    IndexRecord,
+    LoadoutActivationPhase,
+    LoadoutIndex,
+    Membership,
+    Receipt,
+    ResourceRef,
+    hexadecimal,
+    source_index,
+)
+from flyrail._resource_plan import plan_resource, snapshot_resource
+from flyrail._state import index_key, store_lock
+from flyrail._validation import validate_identifier
 from flyrail.bundle import Bundle
 from flyrail.configuration import (
     InstallationObservation,
     InstallationResult,
     InstallationTarget,
     LifecyclePreview,
+    _LoadoutConfirmation,
 )
 from flyrail.editors import Acquisition
 from flyrail.hooks import HookRuntime
 from flyrail.lifecycle import (
-    apply_preview,
     inspect_installation,
-    preview,
-    preview_removal,
     recover_installation,
 )
 from flyrail.models import OperationStatus
 from flyrail.observations import ErrorCode, TargetError
 from flyrail.rendered import Notice, NoticeKind, RenderedBundle
-from flyrail.stores import StateStore
+from flyrail.stores import StateStore, StoreBusy
 from flyrail.targets import Agent, Platform
 
 __all__ = [
+    "LoadoutActivationObservation",
+    "LoadoutActivationPhase",
+    "LoadoutActivationToken",
+    "LoadoutConfirmationPreview",
+    "LoadoutConfirmationResult",
     "LoadoutDestination",
     "LoadoutDiagnostic",
     "LoadoutDiscovery",
@@ -63,9 +106,12 @@ __all__ = [
     "LoadoutSource",
     "LoadoutStatus",
     "apply_loadout",
+    "apply_loadout_confirmation",
     "discover_loadout",
     "inspect_loadout",
+    "inspect_loadout_activation",
     "preview_loadout",
+    "preview_loadout_confirmation",
     "preview_loadout_removal",
     "recover_loadout",
 ]
@@ -247,6 +293,50 @@ class LoadoutResult:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class LoadoutActivationToken:
+    bundle_id: str
+    context_digest: str
+    activation_id: str
+
+    def __post_init__(self) -> None:
+        validate_identifier(self.bundle_id, "bundle id")
+        hexadecimal(self.context_digest)
+        hexadecimal(self.activation_id, 32)
+
+
+@dataclass(frozen=True, slots=True)
+class LoadoutActivationObservation:
+    phase: LoadoutActivationPhase
+    token: LoadoutActivationToken | None
+    retained_assets: tuple[Path, ...]
+    error: TargetError | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "retained_assets", tuple(self.retained_assets))
+
+
+@dataclass(frozen=True, slots=True)
+class LoadoutConfirmationPreview:
+    location: LoadoutLocation
+    token: LoadoutActivationToken
+    lifecycle: LifecyclePreview
+    _bound_lifecycle: LifecyclePreview | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    @property
+    def applicable(self) -> bool:
+        return self.lifecycle.applicable
+
+
+@dataclass(frozen=True, slots=True)
+class LoadoutConfirmationResult:
+    location: LoadoutLocation
+    lifecycle: InstallationResult
+    activation: LoadoutActivationObservation
+
+
 def discover_loadout(
     home: Path,
     *,
@@ -304,30 +394,21 @@ def _sync_notice(bundle_id: str) -> Notice:
     return Notice(
         bundle_id,
         NoticeKind.ACTIVATION,
-        "Run Loadout sync to reflect these source changes. An update or removal can retire "
-        "assets still referenced by generated hooks and MCP servers.",
+        "Run Loadout sync to reflect these source changes. Confirm activation once all "
+        "affected consumers have stopped using superseded runtime assets.",
         "loadout-sync-required",
     )
 
 
-def _scope_prefix(target: InstallationTarget) -> str:
-    return target.context_digest[:32] + "-"
-
-
-def _scope_ownership(plan: LifecyclePreview) -> tuple[LifecyclePreview, LoadoutDiagnostic | None]:
-    prefix = _scope_prefix(plan.target)
-    for resource in plan.resources:
-        if resource.previous is None:
-            continue
-        if any(
-            claim.bundle_id == plan.bundle_id and not claim.artifact_id.startswith(prefix)
-            for claim in resource.previous.claims
-        ):
-            path = resource.resource.destination
-            message = "This bundle already owns the resource through another installation scope"
-            diagnostic = LoadoutDiagnostic("source-ownership", message, path)
-            return replace(plan, error=TargetError(ErrorCode.CONFLICT, message, path)), diagnostic
-    return plan, None
+def _source_diagnostic(plan: LifecyclePreview) -> LoadoutDiagnostic | None:
+    if plan.error is not None and plan.error.path is not None:
+        if plan.error.message == SCOPE_OWNERSHIP:
+            return LoadoutDiagnostic("source-ownership", SCOPE_OWNERSHIP, plan.error.path)
+        if plan.error.message == MUTABLE_REQUIREMENT:
+            return LoadoutDiagnostic(
+                "mutable-runtime-dependency", MUTABLE_REQUIREMENT, plan.error.path
+            )
+    return None
 
 
 def preview_loadout(
@@ -360,7 +441,7 @@ def preview_loadout(
         for condition in conditions:
             condition.require()
         source = rendering.render()
-        prefix = _scope_prefix(target)
+        prefix = scope_prefix(target.context_digest)
         ids = {item.id: prefix + _id("loadout", item.id)[:31] for item in source.artifacts}
         rendered = RenderedBundle(
             (replace(item, id=ids[item.id]) for item in source.artifacts),
@@ -370,11 +451,12 @@ def preview_loadout(
             ),
             (*source.notices, _sync_notice(bundle.id)),
         )
-        lifecycle = preview(bundle, rendered, target, replace_modified=replace_modified)
+        lifecycle = preview_loadout_source(bundle.id, bundle, rendered, target, replace_modified)
         conditions += inputs.preconditions
         for condition in conditions:
             condition.require()
-        lifecycle, diagnostic = _scope_ownership(replace(lifecycle, _read_preconditions=conditions))
+        lifecycle = replace(lifecycle, _read_preconditions=conditions)
+        diagnostic = _source_diagnostic(lifecycle)
     except (LoadoutFailure, ObservationFailure, OSError, ValueError, RuntimeError) as error:
         if isinstance(error, LoadoutFailure):
             diagnostic = error.diagnostic
@@ -387,17 +469,13 @@ def preview_loadout(
         else:
             diagnostic = LoadoutDiagnostic("source-plan", str(error), destination.source.path)
             detail = TargetError(ErrorCode.INVALID_STATE, diagnostic.message, diagnostic.path)
-        lifecycle = LifecyclePreview(
+        lifecycle = preview_loadout_source(
             bundle.id,
             bundle,
             RenderedBundle(()),
             target,
-            Acquisition.CONFLICT,
             replace_modified,
-            None,
-            None,
-            (),
-            detail,
+            error=detail,
         )
     return LoadoutPreview(
         destination.location, lifecycle, tuple(dict.fromkeys(rendering.impacts)), diagnostic
@@ -411,17 +489,23 @@ def preview_loadout_removal(
     *,
     replace_modified: bool = False,
 ) -> LoadoutPreview:
-    existing = preview_removal(
-        bundle_id, location.installation(store), replace_modified=replace_modified
+    lifecycle = preview_loadout_source(
+        bundle_id,
+        None,
+        RenderedBundle((), notices=(_sync_notice(bundle_id),)),
+        location.installation(store),
+        replace_modified,
     )
-    lifecycle, diagnostic = _scope_ownership(
-        replace(existing, rendered=RenderedBundle((), notices=(_sync_notice(bundle_id),)))
-    )
-    return LoadoutPreview(location, lifecycle, diagnostic=diagnostic)
+    return LoadoutPreview(location, lifecycle, diagnostic=_source_diagnostic(lifecycle))
 
 
 def apply_loadout(plan: LoadoutPreview, *, lock_timeout: float = 0) -> LoadoutResult:
+    if type(plan) is not LoadoutPreview:
+        raise TypeError("apply requires a LoadoutPreview")
     lifecycle = plan.lifecycle
+    _timeout(lock_timeout)
+    if lifecycle.target != plan.location.installation(lifecycle.target.store):
+        return LoadoutResult(plan.location, rejected_loadout_preview(lifecycle))
     if not lifecycle.applicable:
         error = lifecycle.error or next(
             (item.error for item in lifecycle.resources if item.error), None
@@ -437,13 +521,276 @@ def apply_loadout(plan: LoadoutPreview, *, lock_timeout: float = 0) -> LoadoutRe
                 error=error,
             ),
         )
-    return LoadoutResult(plan.location, apply_preview(lifecycle, lock_timeout=lock_timeout))
+    return LoadoutResult(plan.location, apply_loadout_source(lifecycle, lock_timeout))
 
 
 def inspect_loadout(
     bundle_id: str, location: LoadoutLocation, store: StateStore
 ) -> InstallationObservation:
     return inspect_installation(bundle_id, location.installation(store))
+
+
+def _settled_membership(
+    record: IndexRecord, target: InstallationTarget, refs: tuple[ResourceRef, ...]
+) -> tuple[Membership, tuple[Receipt, ...]]:
+    index = record.index if isinstance(record, LoadoutIndex) else record
+    if index.incomplete or has_resource_recovery(target.store, refs):
+        raise failure(ErrorCode.RECOVERY_NEEDED, RECOVER_ACTIVATION, None)
+    return retained_state(record, target) if isinstance(record, LoadoutIndex) else ((), ())
+
+
+def _activation_snapshots(
+    store: StateStore, refs: tuple[ResourceRef, ...], completed: tuple[Receipt, ...]
+) -> Snapshots:
+    completed_refs = {receipt.resource for receipt in completed}
+    return {ref: snapshot_resource(store, ref) for ref in refs if ref not in completed_refs}
+
+
+def _activation_state(
+    bundle_id: str,
+    target: InstallationTarget,
+    record: IndexRecord | None,
+    refs: tuple[ResourceRef, ...],
+) -> LoadoutActivationObservation:
+    phase = LoadoutActivationPhase.UNTRACKED
+    retained: Membership = ()
+    token = None
+    error = None
+    if isinstance(record, LoadoutIndex):
+        phase, retained = record.phase, record.retained
+    if record is not None:
+        index = record.index if isinstance(record, LoadoutIndex) else record
+        try:
+            retained, completed = _settled_membership(record, target, refs)
+            snapshots = _activation_snapshots(target.store, refs, completed)
+            settled_claims(index, target, snapshots, retained)
+            if isinstance(record, LoadoutIndex):
+                token = LoadoutActivationToken(
+                    bundle_id, target.context_digest, record.activation_id
+                )
+        except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+            error = error_detail(problem)
+    return LoadoutActivationObservation(
+        phase, token, tuple(ref.destination for ref, _ in retained), error
+    )
+
+
+def _activation_error(
+    record: IndexRecord | None, error: TargetError | None
+) -> LoadoutActivationObservation:
+    if isinstance(record, LoadoutIndex):
+        return LoadoutActivationObservation(
+            record.phase, None, tuple(ref.destination for ref, _ in record.retained), error
+        )
+    return LoadoutActivationObservation(LoadoutActivationPhase.UNTRACKED, None, (), error)
+
+
+def inspect_loadout_activation(
+    bundle_id: str, location: LoadoutLocation, store: StateStore
+) -> LoadoutActivationObservation:
+    validate_identifier(bundle_id, "bundle id")
+    if type(location) is not LoadoutLocation:
+        raise TypeError("inspection requires a LoadoutLocation")
+    target = location.installation(store)
+    record: IndexRecord | None = None
+    try:
+        with store_lock(store, index_key(bundle_id, target.context_digest), 0):
+            record = _index(bundle_id, target)
+            refs = _references(RenderedBundle(()), record, target, None)
+            with resource_locks(store, refs, 0):
+                return _activation_state(bundle_id, target, record, refs)
+    except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+        return _activation_error(record, error_detail(problem))
+
+
+_TOKEN_SCOPE_ERROR = TargetError(
+    ErrorCode.CONFLICT, "Loadout activation token belongs to another installation scope"
+)
+
+
+def _confirmation_plan(
+    token: LoadoutActivationToken, target: InstallationTarget
+) -> LifecyclePreview:
+    store, bundle_id = target.store, token.bundle_id
+    rendered = RenderedBundle(())
+    policy = _LoadoutConfirmation(bundle_id, token.context_digest, token.activation_id)
+    record: IndexRecord | None = None
+    try:
+        if token.context_digest != target.context_digest:
+            raise failure(_TOKEN_SCOPE_ERROR.code, _TOKEN_SCOPE_ERROR.message, None)
+        with store_lock(store, index_key(bundle_id, target.context_digest), 0):
+            record = _index(bundle_id, target)
+            if not isinstance(record, LoadoutIndex):
+                raise failure(ErrorCode.CONFLICT, "Loadout activation is untracked", None)
+            if token.activation_id != record.activation_id:
+                raise failure(
+                    ErrorCode.CONCURRENT_CHANGE, "Loadout activation token is stale", None
+                )
+            refs = _references(rendered, record, target, None)
+            with resource_locks(store, refs, 0):
+                remaining, completed = _settled_membership(record, target, refs)
+                snapshots = _activation_snapshots(store, refs, completed)
+                retirements: dict[Path, set[str]] = {}
+                for path, claim_id in settled_claims(record.index, target, snapshots, remaining):
+                    retirements.setdefault(path, set()).add(claim_id)
+                plans = tuple(
+                    plan_resource(
+                        store,
+                        ref,
+                        bundle_id,
+                        None,
+                        rendered,
+                        (),
+                        Acquisition.CONFLICT,
+                        False,
+                        {},
+                        {},
+                        snapshot=snapshots[ref],
+                        retire_claims=frozenset(retirements.get(ref.destination, ())),
+                    )
+                    for ref in snapshots
+                )
+                return LifecyclePreview(
+                    bundle_id,
+                    None,
+                    rendered,
+                    target,
+                    Acquisition.CONFLICT,
+                    False,
+                    record.index,
+                    record.index.current,
+                    _order(plans, rendered, {}),
+                    _loadout=policy,
+                    _scope_indexes=scope_indexes(store, bundle_id, target.context_digest, refs),
+                    _completed_retirements=completed,
+                    _loadout_index=record,
+                )
+    except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+        return LifecyclePreview(
+            bundle_id,
+            None,
+            rendered,
+            target,
+            Acquisition.CONFLICT,
+            False,
+            source_index(record),
+            None,
+            (),
+            error_detail(problem),
+            _loadout=policy,
+            _loadout_index=record if isinstance(record, LoadoutIndex) else None,
+        )
+
+
+def preview_loadout_confirmation(
+    token: LoadoutActivationToken, location: LoadoutLocation, store: StateStore
+) -> LoadoutConfirmationPreview:
+    if type(token) is not LoadoutActivationToken or type(location) is not LoadoutLocation:
+        raise TypeError("confirmation requires a LoadoutActivationToken and LoadoutLocation")
+    lifecycle = _confirmation_plan(token, location.installation(store))
+    preview = LoadoutConfirmationPreview(location, token, lifecycle)
+    object.__setattr__(preview, "_bound_lifecycle", lifecycle)
+    return preview
+
+
+def apply_loadout_confirmation(
+    plan: LoadoutConfirmationPreview, *, lock_timeout: float = 0
+) -> LoadoutConfirmationResult:
+    if type(plan) is not LoadoutConfirmationPreview:
+        raise TypeError("apply requires a LoadoutConfirmationPreview")
+    if type(plan.token) is not LoadoutActivationToken or type(plan.location) is not LoadoutLocation:
+        raise TypeError("confirmation requires a LoadoutActivationToken and LoadoutLocation")
+    _timeout(lock_timeout)
+    lifecycle = plan.lifecycle
+    target, token = lifecycle.target, plan.token
+    bundle_id, location = token.bundle_id, plan.location
+    selected = location.installation(target.store)
+    if token.context_digest != selected.context_digest:
+        return LoadoutConfirmationResult(
+            location,
+            rejected_loadout_preview(lifecycle, _TOKEN_SCOPE_ERROR),
+            _activation_error(None, _TOKEN_SCOPE_ERROR),
+        )
+    policy = _LoadoutConfirmation(bundle_id, token.context_digest, token.activation_id)
+    if (
+        lifecycle is not plan._bound_lifecycle
+        or lifecycle._loadout != policy
+        or lifecycle.bundle_id != bundle_id
+        or target != selected
+    ):
+        rejected = rejected_loadout_preview(lifecycle)
+        return LoadoutConfirmationResult(
+            location, rejected, _activation_error(None, rejected.error)
+        )
+    error = lifecycle.error or next(
+        (resource.error for resource in lifecycle.resources if resource.error), None
+    )
+    if error is None:
+        record = lifecycle._index_record
+        if not isinstance(record, LoadoutIndex) or policy != _LoadoutConfirmation(
+            record.index.bundle_id, record.index.context_digest, record.activation_id
+        ):
+            rejected = rejected_loadout_preview(lifecycle)
+            return LoadoutConfirmationResult(
+                location, rejected, _activation_error(None, rejected.error)
+            )
+        observed: IndexRecord | None = None
+
+        def observe_index() -> None:
+            nonlocal observed
+            with suppress(OSError, ObservationFailure, ValueError, StoreBusy):
+                observed = _index(bundle_id, target)
+
+        try:
+            with locked_preview(lifecycle, lock_timeout, on_resource_busy=observe_index) as fresh:
+                result = None
+                try:
+                    result = _run(fresh)
+                except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+                    error = error_detail(problem)
+                record = None
+                try:
+                    record = _index(bundle_id, target)
+                    refs = () if record is None else record.resources
+                    if result is None:
+                        result = InstallationResult(
+                            OperationStatus.FAILED,
+                            _installation_state(bundle_id, target, record),
+                            error=error,
+                        )
+                    activation = _activation_state(bundle_id, target, record, refs)
+                except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+                    detail = error_detail(problem)
+                    activation = _activation_error(record, detail)
+                    if result is None:
+                        result = replace(rejected_loadout_preview(lifecycle, detail), error=error)
+                return LoadoutConfirmationResult(location, result, activation)
+        except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+            error = error_detail(problem)
+            if error.code is ErrorCode.BUSY:
+                return LoadoutConfirmationResult(
+                    location,
+                    rejected_loadout_preview(lifecycle, error),
+                    _activation_error(observed, error),
+                )
+    record = None
+    try:
+        with store_lock(target.store, index_key(bundle_id, target.context_digest), lock_timeout):
+            record = _index(bundle_id, target)
+            refs = _references(RenderedBundle(()), record, target, None)
+            with resource_locks(target.store, refs, lock_timeout):
+                result = InstallationResult(
+                    OperationStatus.FAILED,
+                    _installation_state(bundle_id, target, record),
+                    error=error,
+                )
+                return LoadoutConfirmationResult(
+                    location, result, _activation_state(bundle_id, target, record, refs)
+                )
+    except (OSError, ObservationFailure, ValueError, StoreBusy) as problem:
+        detail = error_detail(problem)
+        result = replace(rejected_loadout_preview(lifecycle, detail), error=error)
+        return LoadoutConfirmationResult(location, result, _activation_error(record, detail))
 
 
 def recover_loadout(

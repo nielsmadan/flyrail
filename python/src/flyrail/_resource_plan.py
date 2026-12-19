@@ -1,7 +1,7 @@
 import os
 import sys
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from flyrail._resource_io import failure, observe, resource_ancestors
@@ -187,6 +187,19 @@ def stored_receipt(store: StateStore, ref: ResourceRef) -> Receipt | None:
     return receipt
 
 
+@dataclass(frozen=True, slots=True)
+class ResourceSnapshot:
+    recovery: tuple[Path, ...]
+    receipt: Receipt | None
+    revision: Revision
+
+
+def snapshot_resource(store: StateStore, ref: ResourceRef) -> ResourceSnapshot:
+    return ResourceSnapshot(
+        pending_recovery(store, ref), stored_receipt(store, ref), observe(ref.destination)
+    )
+
+
 def summary(store: StateStore, ref: ResourceRef) -> ResourceObservation:
     recovery = pending_recovery(store, ref)
     receipt = stored_receipt(store, ref)
@@ -274,16 +287,23 @@ def plan_resource(
     replace_modified: bool,
     requirements: dict[str, tuple[tuple[Path, str], ...]],
     stable_requirements: dict[str, tuple[tuple[Path, str], ...]],
+    *,
+    snapshot: ResourceSnapshot | None = None,
+    retire_claims: frozenset[str] | None = None,
 ) -> ResourcePlan:
-    recovery = pending_recovery(store, ref)
-    previous = stored_receipt(store, ref)
-    before = observe(ref.destination)
+    snapshot = snapshot or snapshot_resource(store, ref)
+    previous, before = snapshot.receipt, snapshot.revision
     claims = () if previous is None else previous.claims
     provenance = previous.provenance if previous else Receipt(ref, "0" * 32).provenance
     after = before
     error: TargetError | None = None
-    own = {owned.claim: owned for owned in claims if owned.bundle_id == identifier}
     desired = {artifact_claim(artifact): artifact for artifact in artifacts}
+    own = {
+        owned.claim: owned
+        for owned in claims
+        if owned.bundle_id == identifier
+        and (owned.claim in desired or retire_claims is None or owned.claim_id in retire_claims)
+    }
     if len(desired) != len(artifacts):
         raise ValueError("rendered artifacts duplicate a physical claim")
     for claim in desired:
@@ -303,7 +323,7 @@ def plan_resource(
             "resource kind disagrees with existing destination",
             ref.destination,
         )
-    result = [owned for owned in claims if owned.bundle_id != identifier]
+    result = [owned for owned in claims if owned.claim not in own]
     active_schemas = tuple(
         schema for owned in result for schema in owned.schema_requirements
     ) + tuple(schema for artifact in artifacts for schema in artifact.schema_requirements)
@@ -455,7 +475,8 @@ def plan_resource(
             if not intact(actual, replacement):
                 after = replace_selection(after, claim, replacement)
     created_directories = previous.created_directories if previous else ()
-    if ref.kind is ResourceKind.SKILL_CONTAINER and error is None:
+    edit_claims = retire_claims is None or bool(own or desired)
+    if ref.kind is ResourceKind.SKILL_CONTAINER and error is None and edit_claims:
         after, created_directories = container_provenance(before, after, previous, result)
     receipt = (
         Receipt(
@@ -465,7 +486,7 @@ def plan_resource(
             provenance,
             created_directories,
         )
-        if error is None
+        if error is None and edit_claims
         else (previous or Receipt(ref, uuid.uuid4().hex))
     )
     planned = after if error is None else before
@@ -484,7 +505,7 @@ def plan_resource(
         receipt,
         resource_ancestors(ref.destination, directory / "staging"),
         directory,
-        recovery,
+        snapshot.recovery,
         required,
         error,
     )

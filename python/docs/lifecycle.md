@@ -57,10 +57,56 @@ bundle ID, recorded location and store. To remove, call
 `apply_loadout` with that preview. These operations use the recorded index and
 resource paths even when the original bundle or registration is gone.
 
+Updates preserve unmatched claims on dropped resources, and source-free
+removal preserves them across all affected resources. A same-bundle claim on
+a desired resource must match this installation's recorded ownership.
+
 Use the result's `lifecycle` to check status and recovery evidence, and
 `sync_required` to signal a pending Loadout sync. The sync flag can be set
 after an unchanged retry or a partial result, so use the lifecycle status to
 decide whether the requested operation succeeded.
+
+### Runtime retention and confirmation
+
+Updating or removing a Loadout bundle preserves owned runtime revisions used by
+previously generated hook and MCP configurations. `inspect_loadout` continues
+to describe source configuration. Use `inspect_loadout_activation` to see
+retained paths and get the token for a settled publication or removal.
+
+Flyrail rejects source edits that would change or drop a retained runtime's
+requirements on mutable source claims or alter those claims. Changing those
+dependencies may require publishing a distinct immutable runtime revision and
+keeping the old dependencies intact through retirement confirmation. An active,
+unheld runtime can continue using an unchanged stable-reference edge when its
+whole-file routing claim is updated. See the
+[Loadout dependency rules](../../spec/loadout.md#source-mutations).
+
+Capture the token before beginning the host work. Fence in-flight sync writers,
+captured old renders and future launches that could use old paths. Update every
+affected configuration and drain consumers that can still use superseded paths.
+This includes other profiles or projects that share the source. Keep the files
+by leaving activation pending when affected consumers are unknown.
+
+With that work complete, preview and apply confirmation using the captured token.
+Flyrail retires eligible receipt-backed claims through its usual transactions. A
+new source mutation makes the prior token stale, including a repair under the
+same version label. Capture a fresh token and repeat the host work before
+confirming the new publication. Flyrail never starts a sync or runs a consumer.
+
+An interrupted source publication has no usable token. To resume interrupted
+cleanup, use `recover_loadout` to recover existing resource transactions and
+reconcile completed retirements. Re-observe before making a fresh confirmation
+preview with the same token. Retirement that has yet to start requires a
+confirmation apply. The recorded location and store are sufficient to finish
+cleanup after source-free removal.
+
+An absent or legacy index is `UNTRACKED`. Inspecting or recovering a legacy
+installation leaves its schema unchanged. The first applicable Loadout apply
+wraps the index and creates a pending token, including for an otherwise unchanged
+installation. Older library releases refuse the wrapped record at that key.
+Keep the application's state store private and intact so receipts can continue
+to establish ownership and completed cleanup. Replacing or rolling back the
+store invalidates those guarantees.
 
 ## Ownership and replacement
 

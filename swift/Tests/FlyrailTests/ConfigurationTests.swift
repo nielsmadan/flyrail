@@ -164,7 +164,7 @@ func configurationDependenciesAndAssetReferencesAreValidated() throws {
 
 @Test(.enabled(if: repositoryCheckout))
 func packagedConfigurationAndHookFixturesMatchRoot() throws {
-    for name in ["configurations", "hooks"] {
+    for name in ["configurations", "hooks", "loadout-activation"] {
         let packaged = try Data(contentsOf: #require(Bundle.module.url(
             forResource: name,
             withExtension: "json",

@@ -347,10 +347,17 @@ func (p *LoadoutPreview) Location() LoadoutLocation {
 
 // Lifecycle returns the immutable plan for the source edits.
 func (p *LoadoutPreview) Lifecycle() *LifecyclePreview {
-	if p == nil || p.lifecycle == nil {
+	if p == nil {
 		return nil
 	}
-	snapshot := *p.lifecycle
+	return copyLifecycle(p.lifecycle)
+}
+
+func copyLifecycle(p *LifecyclePreview) *LifecyclePreview {
+	if p == nil {
+		return nil
+	}
+	snapshot := *p
 	if snapshot.bundle != nil {
 		bundle := *snapshot.bundle
 		snapshot.bundle = &bundle
@@ -359,10 +366,7 @@ func (p *LoadoutPreview) Lifecycle() *LifecyclePreview {
 		rendered := *snapshot.rendered
 		snapshot.rendered = &rendered
 	}
-	if snapshot.target != nil {
-		target := *snapshot.target
-		snapshot.target = &target
-	}
+	snapshot.target = copyInstallationTarget(snapshot.target)
 	return &snapshot
 }
 
@@ -495,7 +499,7 @@ func requireLoadoutInputs(conditions []loadoutInput) *LoadoutDiagnostic {
 
 func loadoutNotice(bundleID string) Notice {
 	return Notice{ArtifactID: bundleID, Kind: NoticeActivation, Code: "loadout-sync-required",
-		Message: "Run Loadout sync to reflect these source changes. An update or removal can retire assets still referenced by generated hooks and MCP servers."}
+		Message: "Run Loadout sync to reflect these source changes. Confirm activation once all affected consumers have stopped using superseded runtime assets."}
 }
 
 // PreviewLoadout plans installing a bundle into the selected authoritative source.
@@ -533,56 +537,62 @@ func PreviewLoadout(ctx context.Context, bundle *Bundle, destination *LoadoutDes
 		plan.diagnostic = issue
 		plan.lifecycle = &LifecyclePreview{bundleID: bundle.ID(), bundle: bundle, rendered: EmptyRenderedBundle(),
 			target: target, acquisition: AcquireConflict, replaceModified: opts.ReplaceModified,
-			err: failure(code, issue.Message, issue.Path)}
+			err: failure(code, issue.Message, issue.Path), loadoutSource: true}
 		return plan, nil
 	}
-	plan.lifecycle, err = Preview(ctx, bundle, rendered, target, PreviewOptions{ReplaceModified: opts.ReplaceModified})
+	request, err := installationRequest("preview", bundle, rendered, target, AcquireConflict, opts.ReplaceModified)
+	if err != nil {
+		return nil, err
+	}
+	request.loadoutSource = true
+	plan.lifecycle, err = publicPreview(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	plan.lifecycle.readPreconditions = conditions
-	plan.guardOwnership()
+	plan.setLifecycleDiagnostic()
 	return plan, nil
 }
 
 func loadoutScopePrefix(target *InstallationTarget) string {
-	return target.ContextDigest()[:32] + "-"
+	return scopePrefix(target.ContextDigest())
 }
 
-func (p *LoadoutPreview) guardOwnership() {
-	prefix := loadoutScopePrefix(p.lifecycle.target)
-	for _, resource := range p.lifecycle.resources {
-		if resource.previous == nil {
-			continue
-		}
-		if slices.ContainsFunc(resource.previous.claims, func(claim ownedClaim) bool {
-			return claim.bundleID == p.lifecycle.bundleID && !strings.HasPrefix(claim.artifactID, prefix)
-		}) {
-			path := resource.resource.Destination
-			message := "This bundle already owns the resource through another installation scope"
-			p.diagnostic = loadoutIssue("source-ownership", message, path)
-			p.lifecycle.err = failure(CodeConflict, message, path)
-			return
+func (p *LoadoutPreview) setLifecycleDiagnostic() {
+	if failure := p.lifecycle.err; failure != nil {
+		switch failure.Message {
+		case loadoutScopeOwned:
+			p.diagnostic = loadoutIssue("source-ownership", failure.Message, failure.Path)
+		case mutableRequirement:
+			p.diagnostic = loadoutIssue("mutable-runtime-dependency", failure.Message, failure.Path)
 		}
 	}
 }
 
 // PreviewLoadoutRemoval plans removal from the previously recorded source.
 func PreviewLoadoutRemoval(ctx context.Context, bundleID string, location LoadoutLocation, st store.Store, replaceModified bool) (*LoadoutPreview, error) {
+	if err := requireContext(ctx); err != nil {
+		return nil, err
+	}
 	target, err := location.Installation(st)
 	if err != nil {
 		return nil, err
 	}
-	p, err := PreviewRemoval(ctx, bundleID, target, replaceModified)
+	request, err := removalRequest(bundleID, target, replaceModified)
 	if err != nil {
 		return nil, err
 	}
-	p.rendered, err = NewRenderedBundle(nil, nil, []Notice{loadoutNotice(bundleID)}, nil)
+	request.loadoutSource = true
+	request.rendered, err = NewRenderedBundle(nil, nil, []Notice{loadoutNotice(bundleID)}, nil)
+	if err != nil {
+		return nil, err
+	}
+	p, err := publicPreview(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	plan := &LoadoutPreview{location: location, lifecycle: p}
-	plan.guardOwnership()
+	plan.setLifecycleDiagnostic()
 	return plan, nil
 }
 
@@ -591,19 +601,21 @@ func ApplyLoadout(ctx context.Context, p *LoadoutPreview, options LockOptions) L
 	if ctx == nil || p == nil || p.lifecycle == nil {
 		return LoadoutResult{Lifecycle: ApplyPreview(ctx, nil, options)}
 	}
+	if !p.lifecycle.loadoutSource || p.lifecycle.confirmation != nil {
+		return LoadoutResult{p.location, rejectedLoadoutPreview(p.lifecycle, nil)}
+	}
 	if !p.Applicable() {
-		issue := p.lifecycle.err
-		for _, resource := range p.lifecycle.resources {
-			if issue == nil {
-				issue = resource.err
-			}
-		}
+		issue := firstPlanError(p.lifecycle)
 		if issue == nil {
 			issue = failure(CodeRecoveryNeeded, "Recover the Loadout source installation and preview again", "")
 		}
 		return LoadoutResult{p.location, failedResult(ctx, p.lifecycle.bundleID, p.lifecycle.target, issue, nil)}
 	}
-	return LoadoutResult{p.location, ApplyPreview(ctx, p.lifecycle, options)}
+	if err := checkLockTimeout(options.LockTimeout); err != nil {
+		return LoadoutResult{p.location, failedResult(ctx, p.lifecycle.bundleID, p.lifecycle.target,
+			newTargetError(CodeInvalidState, err.Error(), "", 0, err), nil)}
+	}
+	return LoadoutResult{p.location, apply(ctx, p.lifecycle, options.LockTimeout)}
 }
 
 // InspectLoadout inspects recorded source ownership independently of the active profile.

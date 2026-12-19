@@ -97,7 +97,7 @@ func PreviewRemoval(ctx context.Context, bundleID string, t *InstallationTarget,
 	return publicPreview(ctx, request)
 }
 
-// ApplyPreview applies p exactly as planned, failing without changes if anything it observed has changed.
+// ApplyPreview applies an ordinary lifecycle preview exactly as planned, failing without changes if its preconditions have changed.
 func ApplyPreview(ctx context.Context, p *LifecyclePreview, opts LockOptions) InstallationResult {
 	if p == nil || !p.target.valid() || p.rendered == nil || ctx == nil {
 		message := "apply requires a LifecyclePreview"
@@ -109,6 +109,9 @@ func ApplyPreview(ctx context.Context, p *LifecyclePreview, opts LockOptions) In
 			Observation: InstallationObservation{BundleID: p.BundleID(), Target: p.Target()},
 			Err:         newTargetError(CodeInvalidState, message, "", 0, nil),
 		}
+	}
+	if p.loadoutSource || p.confirmation != nil {
+		return rejectedLoadoutPreview(p, nil)
 	}
 	if err := checkLockTimeout(opts.LockTimeout); err != nil {
 		return failedResult(ctx, p.bundleID, p.target, newTargetError(CodeInvalidState, err.Error(), "", 0, err), nil)

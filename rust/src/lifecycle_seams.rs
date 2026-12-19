@@ -341,7 +341,7 @@ fn reusing_previous(preview: &LifecyclePreview) -> LifecyclePreview {
         preview.target().clone(),
         preview.acquisition(),
         preview.replace_modified(),
-        preview.index().cloned(),
+        preview.index_record().cloned(),
         preview.generation().cloned(),
         resources,
         preview.error().cloned(),

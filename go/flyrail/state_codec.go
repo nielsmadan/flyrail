@@ -84,6 +84,11 @@ func decodeState[T stateRecord](data []byte, from func(jsonx.Value) (T, error)) 
 	if err != nil {
 		return zero, err
 	}
+	return decodeParsedState(raw, from)
+}
+
+func decodeParsedState[T stateRecord](raw jsonx.Value, from func(jsonx.Value) (T, error)) (T, error) {
+	var zero T
 	value, err := from(raw)
 	if err != nil {
 		return zero, pythonTypeError(err)
@@ -100,6 +105,11 @@ func decodeMetadata[T stateRecord](data []byte, tag string, from func(jsonx.Valu
 	if err != nil {
 		return zero, err
 	}
+	return decodeParsedMetadata(raw, tag, from)
+}
+
+func decodeParsedMetadata[T stateRecord](raw jsonx.Value, tag string, from func(jsonx.Value) (T, error)) (T, error) {
+	var zero T
 	if _, err := decoded(raw); err != nil {
 		return zero, pythonTypeError(err)
 	}
@@ -113,7 +123,7 @@ func decodeMetadata[T stateRecord](data []byte, tag string, from func(jsonx.Valu
 		}
 		return zero, newValueError("metadata record has the wrong type")
 	}
-	return decodeState(data, from)
+	return decodeParsedState(raw, from)
 }
 
 func stringOf(value jsonx.Value) string {
@@ -287,12 +297,12 @@ func decoded(value jsonx.Value) (decodedValue, error) {
 	return decodedValue{kind: decodedScalar}, nil
 }
 
-var stateEnumNames = []string{"Ownership", "DocumentFormat", "Disposition", "ResourceKind"}
+var stateEnumNames = []string{"Ownership", "DocumentFormat", "Disposition", "ResourceKind", "LoadoutActivationPhase"}
 
 var stateRecordTags = []string{
 	"Claim", "DocumentSchema", "Key", "Member", "SectionBoundaries", "Selector", "ArrayPosition",
 	"CreatedContainer", "DocumentProvenance", "OwnedSelection", "SelectionSnapshot", "Ancestor", "Node",
-	"Revision", "ResourceRef", "OwnedClaim", "Receipt", "Generation", "Index", "Journal", "Preparation",
+	"Revision", "ResourceRef", "OwnedClaim", "Receipt", "Generation", "Index", "LoadoutIndex", "Journal", "Preparation",
 }
 
 func decodedObject(value jsonx.Value) (decodedValue, error) {
@@ -404,6 +414,8 @@ func checkStateRecord(tag string, value jsonx.Value) error {
 		_, err = generationFromState(value)
 	case "Index":
 		_, err = indexFromState(value)
+	case "LoadoutIndex":
+		_, err = loadoutIndexFromState(value)
 	case "Journal":
 		_, err = journalFromState(value)
 	case "Preparation":
@@ -635,6 +647,8 @@ func enumFromState(value jsonx.Value, enumName string) (string, error) {
 		_, err = ParseDisposition(text)
 	case "ResourceKind":
 		_, err = ParseResourceKind(text)
+	case "LoadoutActivationPhase":
+		_, err = ParseLoadoutActivationPhase(text)
 	}
 	return text, err
 }
@@ -1478,6 +1492,19 @@ func generationFromState(value jsonx.Value) (generation, error) {
 }
 
 func (x index) toState() jsonx.Value {
+	if a := x.activation; a != nil {
+		return stateRecordObject("LoadoutIndex",
+			member("activation_id", jsonx.String(a.id)),
+			member("index", x.sourceState()),
+			member("phase", encodedEnum("LoadoutActivationPhase", string(a.phase))),
+			member("retained", listState(a.retained, membership.toState)),
+			member("schema_version", jsonx.Int(1)),
+		)
+	}
+	return x.sourceState()
+}
+
+func (x index) sourceState() jsonx.Value {
 	return stateRecordObject("Index",
 		member("bundle_id", jsonx.String(x.bundleID)),
 		member("context_digest", jsonx.String(x.contextDigest)),
@@ -1524,6 +1551,33 @@ func indexFromState(value jsonx.Value) (index, error) {
 		return index{}, err
 	}
 	return newIndex(bundleID, contextDigest, generations[0], generations[1], generations[2], residual, version)
+}
+
+func loadoutIndexFromState(value jsonx.Value) (index, error) {
+	fields, err := recordFields(value, "LoadoutIndex", "activation_id", "index", "phase", "retained", "schema_version")
+	if err != nil {
+		return index{}, err
+	}
+	if version, ok := stateField(fields, "schema_version").AsInt(); !ok || version != 1 {
+		return index{}, newValueError("Loadout index schema must be 1")
+	}
+	nested, err := indexFromState(stateField(fields, "index"))
+	if err != nil {
+		return index{}, err
+	}
+	id, err := hexIdentity(stateField(fields, "activation_id"))
+	if err != nil {
+		return index{}, err
+	}
+	phase, err := enumFromState(stateField(fields, "phase"), "LoadoutActivationPhase")
+	if err != nil {
+		return index{}, err
+	}
+	retained, err := sequence(stateField(fields, "retained"), membershipFromState)
+	if err != nil {
+		return index{}, err
+	}
+	return nested.withActivation(id, LoadoutActivationPhase(phase), retained)
 }
 
 func (j journal) toState() jsonx.Value {

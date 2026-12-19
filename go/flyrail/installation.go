@@ -17,6 +17,14 @@ type InstallationTarget struct {
 	routing []contextEntry
 }
 
+func copyInstallationTarget(target *InstallationTarget) *InstallationTarget {
+	if target == nil {
+		return nil
+	}
+	copied := *target
+	return &copied
+}
+
 // NewInstallationTarget returns a target in st identified by context; st must be a non-nil pointer.
 func NewInstallationTarget(st store.Store, context, routing map[string]string) (*InstallationTarget, error) {
 	return newInstallationTarget(st, contextEntries(context), contextEntries(routing))

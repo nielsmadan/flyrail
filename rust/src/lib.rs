@@ -94,10 +94,12 @@ pub use lifecycle::{
     update_with_options,
 };
 pub use loadout::{
-    LoadoutDestination, LoadoutDiagnostic, LoadoutDiscovery, LoadoutHarness, LoadoutImpact,
-    LoadoutLocation, LoadoutOptions, LoadoutPreview, LoadoutResult, LoadoutSelector, LoadoutSetup,
-    LoadoutSource, apply_loadout, discover_loadout, inspect_loadout, preview_loadout,
-    preview_loadout_removal, recover_loadout,
+    LoadoutActivationObservation, LoadoutActivationToken, LoadoutConfirmationPreview,
+    LoadoutConfirmationResult, LoadoutDestination, LoadoutDiagnostic, LoadoutDiscovery,
+    LoadoutHarness, LoadoutImpact, LoadoutLocation, LoadoutOptions, LoadoutPreview, LoadoutResult,
+    LoadoutSelector, LoadoutSetup, LoadoutSource, apply_loadout, apply_loadout_confirmation,
+    discover_loadout, inspect_loadout, inspect_loadout_activation, preview_loadout,
+    preview_loadout_confirmation, preview_loadout_removal, recover_loadout,
 };
 pub use mcp_translation::UnsupportedTranslation;
 pub use models::{BundleEntry, BundleIdentity, OperationStatus, SkillSpec};
@@ -112,15 +114,15 @@ pub use rendered::{
 #[doc(hidden)]
 pub use resource_io::admit;
 pub use resource_models::{
-    Ancestor, Count, Generation, Index, Node, OwnedClaim, Preparation, Receipt, ResourceKind,
-    ResourceRef, Revision,
+    Ancestor, Count, Generation, Index, LoadoutActivationPhase, LoadoutIndex, Node, OwnedClaim,
+    Preparation, Receipt, ResourceKind, ResourceRef, Revision,
 };
 pub use resource_transaction::Journal;
 #[cfg(feature = "interop-test-seams")]
 #[doc(hidden)]
 pub use resource_transaction::{
     InteropResourceLockGuard, interop_resource_lock, set_interop_test_barrier,
-    set_interop_test_fault,
+    set_interop_test_cas_fault, set_interop_test_fault,
 };
 #[doc(hidden)]
 pub use security::security as security_capture;

@@ -1,5 +1,7 @@
+mod activation;
 mod manifest;
 mod render;
+pub(crate) mod state;
 
 use crate::configuration::{
     InstallationObservation, InstallationResult, InstallationTarget, LifecyclePreview,
@@ -17,6 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+pub(crate) use activation::ActivationPolicy;
+pub use activation::{
+    LoadoutActivationObservation, LoadoutActivationToken, LoadoutConfirmationPreview,
+    LoadoutConfirmationResult, apply_loadout_confirmation, inspect_loadout_activation,
+    preview_loadout_confirmation,
+};
+pub(crate) use state::ScopeIndexes;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoadoutDiagnostic {
@@ -488,8 +498,8 @@ fn sync_notice(bundle_id: &str) -> Result<Notice, ValueError> {
     Notice::with_code(
         bundle_id,
         NoticeKind::Activation,
-        "Run Loadout sync to reflect these source changes. An update or removal can retire \
-         assets still referenced by generated hooks and MCP servers.",
+        "Run Loadout sync to reflect these source changes. Confirm activation once all \
+         affected consumers have stopped using superseded runtime assets.",
         "loadout-sync-required",
     )
 }
@@ -527,16 +537,18 @@ pub fn preview_loadout(
         Ok(rendered)
     });
     let (lifecycle, diagnostic) = match output {
-        Ok(rendered) => scope_ownership(
-            crate::preview(
-                bundle,
+        Ok(rendered) => {
+            let lifecycle = crate::lifecycle_impl::preview_loadout_source(
+                bundle.id(),
+                Some(bundle),
                 &rendered,
                 &target,
-                Acquisition::Conflict,
                 options.replace_modified,
             )?
-            .with_read_preconditions(conditions),
-        ),
+            .with_read_preconditions(conditions);
+            let diagnostic = source_diagnostic(&lifecycle);
+            (lifecycle, diagnostic)
+        }
         Err(issue) => {
             let code = if issue.code == "concurrent-change" {
                 ErrorCode::ConcurrentChange
@@ -544,21 +556,20 @@ pub fn preview_loadout(
                 ErrorCode::Unsupported
             };
             let error = TargetError::new(code, &issue.message, Some(issue.path.clone()), None);
-            (
-                LifecyclePreview::new(
-                    bundle.id().to_owned(),
-                    Some(bundle.clone()),
-                    RenderedBundle::empty(),
-                    target,
-                    Acquisition::Conflict,
-                    options.replace_modified,
-                    None,
-                    None,
-                    Vec::new(),
-                    Some(error),
-                ),
-                Some(issue),
-            )
+            let mut lifecycle = LifecyclePreview::new(
+                bundle.id().to_owned(),
+                Some(bundle.clone()),
+                RenderedBundle::empty(),
+                target,
+                Acquisition::Conflict,
+                options.replace_modified,
+                None,
+                None,
+                Vec::new(),
+                Some(error),
+            );
+            lifecycle.loadout_policy = Some(ActivationPolicy::Source(Vec::new()));
+            (lifecycle, Some(issue))
         }
     };
     Ok(LoadoutPreview {
@@ -570,34 +581,19 @@ pub fn preview_loadout(
 }
 
 fn scope_prefix(target: &InstallationTarget) -> String {
-    target.context_digest().chars().take(32).collect::<String>() + "-"
+    state::scope_prefix(&target.context_digest())
 }
 
-fn scope_ownership(lifecycle: LifecyclePreview) -> (LifecyclePreview, Option<LoadoutDiagnostic>) {
-    let prefix = scope_prefix(lifecycle.target());
-    let foreign = lifecycle.resources().iter().find(|plan| {
-        plan.previous().is_some_and(|receipt| {
-            receipt.claims().iter().any(|claim| {
-                claim.bundle_id() == lifecycle.bundle_id()
-                    && !claim.artifact_id().starts_with(&prefix)
-            })
-        })
-    });
-    if let Some(resource) = foreign {
-        let path = resource.resource().destination().to_owned();
-        let message = "This bundle already owns the resource through another installation scope";
-        let diagnostic = LoadoutDiagnostic::at("source-ownership", message, &path);
-        return (
-            lifecycle.with_error(TargetError::new(
-                ErrorCode::Conflict,
-                message,
-                Some(path),
-                None,
-            )),
-            Some(diagnostic),
-        );
-    }
-    (lifecycle, None)
+fn source_diagnostic(lifecycle: &LifecyclePreview) -> Option<LoadoutDiagnostic> {
+    let error = lifecycle.error()?;
+    let code = match error.message() {
+        state::SCOPE_OWNERSHIP => "source-ownership",
+        state::MUTABLE_REQUIREMENT => "mutable-runtime-dependency",
+        _ => return None,
+    };
+    error
+        .path()
+        .map(|path| LoadoutDiagnostic::at(code, error.message(), path))
 }
 
 pub fn preview_loadout_removal(
@@ -608,14 +604,14 @@ pub fn preview_loadout_removal(
 ) -> Result<LoadoutPreview, ValueError> {
     let target = location.installation(store)?;
     let rendered = RenderedBundle::with_notices([], [], [sync_notice(bundle_id)?], [])?;
-    let (lifecycle, diagnostic) = scope_ownership(crate::lifecycle_impl::public_preview(
+    let lifecycle = crate::lifecycle_impl::preview_loadout_source(
         bundle_id,
         None,
         &rendered,
         &target,
-        Acquisition::Conflict,
         replace_modified,
-    )?);
+    )?;
+    let diagnostic = source_diagnostic(&lifecycle);
     Ok(LoadoutPreview {
         location: location.clone(),
         lifecycle,
@@ -626,7 +622,7 @@ pub fn preview_loadout_removal(
 
 pub fn apply_loadout(plan: &LoadoutPreview, lock_timeout: Duration) -> LoadoutResult {
     let lifecycle = if plan.applicable() {
-        crate::apply_preview(&plan.lifecycle, lock_timeout)
+        crate::lifecycle_impl::apply_loadout_source(&plan.lifecycle, lock_timeout)
     } else {
         InstallationResult::new(
             OperationStatus::Failed,

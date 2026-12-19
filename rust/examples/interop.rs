@@ -11,13 +11,16 @@ use base64::Engine as _;
 use flyrail::{
     Acquisition, Agent, Artifact, Bundle, BundleIdentity, Content, DirectoryStore, Family,
     FileContent, FileMode, HookRuntime, Index, InstallationObservation, InstallationResult,
-    InstallationTarget, InstructionArtifact, Journal, Platform, Preparation, Receipt,
+    InstallationTarget, InstructionArtifact, Journal, LoadoutIndex, Platform, Preparation, Receipt,
     RenderContext, RenderedArtifact, RenderedBundle, ResourceAuthority, ResourceKind, ResourceRef,
     SectionContent, StateStore, Target, TargetError, admit, decode, encode, inspect_installation,
     interop_resource_lock, recover_installation, remove, render, set_interop_test_barrier,
     set_interop_test_fault, sync,
 };
 use serde_json::{Value, json};
+
+#[path = "interop/activation.rs"]
+mod activation;
 
 const MAX_PAYLOAD_SIZE: u64 = 1024 * 1024;
 
@@ -38,6 +41,7 @@ fn run() -> Result<(), String> {
     let mut arguments = Arguments::new(env::args().skip(1))?;
     match arguments.command.as_str() {
         "encode" => encode_command(&mut arguments),
+        "activation" => activation::run(),
         "write" | "install" | "update" => write_command(&mut arguments),
         "inspect" => inspect_command(&mut arguments),
         "remove" => remove_command(&mut arguments),
@@ -60,6 +64,7 @@ impl Arguments {
         let command = arguments.next().ok_or_else(usage)?;
         let (value_options, flag_options): (&[&str], &[&str]) = match command.as_str() {
             "encode" => (&["--type"], &[]),
+            "activation" => (&[], &[]),
             "write" | "install" | "update" => (
                 &[
                     "--state",
@@ -451,6 +456,11 @@ fn canonical_record(state_type: &str, input: &[u8]) -> Result<Vec<u8>, String> {
         "Index" => Ok(encode(
             &decode::<Index>(input).map_err(|error| format!("decode Index: {error}"))?,
         )),
+        "LoadoutIndex" => {
+            Ok(encode(&decode::<LoadoutIndex>(input).map_err(|error| {
+                format!("decode LoadoutIndex: {error}")
+            })?))
+        }
         "Journal" => Ok(encode(
             &decode::<Journal>(input).map_err(|error| format!("decode Journal: {error}"))?,
         )),
@@ -528,6 +538,6 @@ fn hold_command(arguments: &mut Arguments) -> Result<(), String> {
 
 fn usage() -> String {
     String::from(
-        "usage: interop encode|write|install|update|inspect|remove|recover|records|hold [options]",
+        "usage: interop encode|activation|write|install|update|inspect|remove|recover|records|hold [options]",
     )
 }

@@ -94,3 +94,42 @@ Use it with `inspectLoadout`, `recoverLoadout`, or `previewLoadoutRemoval` follo
 by `applyLoadout`. These calls address the original installation even if the
 registration changes or the bundle directory disappears. Successful removal
 also requires sync for the generated destinations to reflect the source changes.
+
+Source changes retire only claims that match recorded Loadout membership and
+authority-bound receipts. A dropped destination keeps unmatched claims and
+their content. A desired destination with an unmatched same-bundle claim
+reports a source-ownership conflict, including during migration from legacy
+records with incomplete claim membership. A surviving claim can also block
+removal of an asset it still requires.
+
+## Confirm activation
+
+Installed hook and MCP runtime revisions remain available while generated
+configurations or running consumers may still need them. After applying a
+source change, call `inspectLoadoutActivation` and keep its
+``LoadoutActivationToken`` before starting sync. For source-free removal, use the
+saved location to capture the token by observing the settled removal.
+Prevent in-flight synchronization writers and previously captured renders from
+publishing older configurations, and fence new launches during the transition.
+Update every affected generated configuration and drain consumers of superseded
+revisions before confirming.
+
+```swift
+let activation = try inspectLoadoutActivation(bundleID: bundleID, location: location, store: store)
+if let token = activation.token {
+    // The host completes sync and drains consumers before using this token.
+    let preview = try previewLoadoutConfirmation(token: token, location: location, store: store)
+    let confirmation = applyLoadoutConfirmation(preview)
+    print(confirmation.activation.phase)
+}
+```
+
+If any affected consumer might still use the old files, keep them. Confirmation
+has no expiry.
+A new source publication makes an earlier token stale. Repeat observation and
+the host transition before confirming a new token.
+
+If confirmation is interrupted, inspect activation and use `recoverLoadout` to
+settle existing transactions. Preview the same token again while it remains
+current. Applying a fresh confirmation preview for the same completed token
+returns `.unchanged`.

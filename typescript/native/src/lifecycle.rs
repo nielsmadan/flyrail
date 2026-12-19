@@ -11,8 +11,8 @@ use crate::stores::NativeStateStore;
 use crate::targets::{JsPair, lossy, pair_parts, pair_view};
 use flyrail::{
     Acquisition, ClaimObservation, InstallationObservation, InstallationResult, InstallationTarget,
-    LifecyclePreview, PlanSummary, PlannedChange, ResourceObservation, ResourcePlan, ResourceRef,
-    ResourceResult,
+    LifecyclePreview, LoadoutConfirmationPreview, PlanSummary, PlannedChange, ResourceObservation,
+    ResourcePlan, ResourceRef, ResourceResult,
 };
 use napi::Env;
 use napi::bindgen_prelude::{Object, PromiseRaw};
@@ -138,21 +138,47 @@ fn write_preview<'env>(env: &'env Env, preview: &LifecyclePreview) -> napi::Resu
     Ok(object)
 }
 
+#[derive(Clone)]
+enum SharedLifecyclePreview {
+    Standalone(Arc<LifecyclePreview>),
+    Confirmation(Arc<LoadoutConfirmationPreview>),
+}
+
+impl AsRef<LifecyclePreview> for SharedLifecyclePreview {
+    fn as_ref(&self) -> &LifecyclePreview {
+        match self {
+            Self::Standalone(preview) => preview,
+            Self::Confirmation(preview) => preview.lifecycle(),
+        }
+    }
+}
+
 #[napi]
 pub struct NativeLifecyclePreview {
-    pub(crate) inner: Arc<LifecyclePreview>,
+    inner: SharedLifecyclePreview,
+}
+
+impl NativeLifecyclePreview {
+    pub(crate) const fn confirmation(preview: Arc<LoadoutConfirmationPreview>) -> Self {
+        Self {
+            inner: SharedLifecyclePreview::Confirmation(preview),
+        }
+    }
 }
 
 #[napi]
 impl NativeLifecyclePreview {
     #[napi(catch_unwind, ts_return_type = "NativeResult<PreviewWire>")]
     pub fn snapshot<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
-        tagged(env, guarded(|| status(write_preview(env, &self.inner))))
+        tagged(
+            env,
+            guarded(|| status(write_preview(env, self.inner.as_ref()))),
+        )
     }
 
     #[napi(catch_unwind)]
     pub fn rendered(&self) -> NativeRenderedBundle {
-        wrap_rendered(self.inner.rendered().clone())
+        wrap_rendered(self.inner.as_ref().rendered().clone())
     }
 }
 
@@ -267,9 +293,9 @@ pub(crate) fn write_installation_result<'env>(
     Ok(object)
 }
 
-fn wrap_preview(preview: LifecyclePreview) -> NativeLifecyclePreview {
+pub(crate) fn wrap_preview(preview: LifecyclePreview) -> NativeLifecyclePreview {
     NativeLifecyclePreview {
-        inner: Arc::new(preview),
+        inner: SharedLifecyclePreview::Standalone(Arc::new(preview)),
     }
 }
 
@@ -356,13 +382,13 @@ pub fn lifecycle_apply_preview<'env>(
     options: JsLifecycleOptions,
     token: Option<&CancelToken>,
 ) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
-    let preview = Arc::clone(&preview.inner);
+    let preview = preview.inner.clone();
     mutation(
         env,
         token,
         move || {
             Ok(flyrail::apply_preview(
-                &preview,
+                preview.as_ref(),
                 duration_ms(options.lock_timeout_ms)?,
             ))
         },
@@ -532,7 +558,7 @@ pub fn lifecycle_summarize<'env>(
     tagged(
         env,
         guarded(|| {
-            let summary = flyrail::summarize(&preview.inner)?;
+            let summary = flyrail::summarize(preview.inner.as_ref())?;
             status(write_summary(env, &summary))
         }),
     )

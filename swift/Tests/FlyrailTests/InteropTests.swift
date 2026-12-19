@@ -10,7 +10,8 @@ func interopRejectsMalformedCommandsBeforeWriting() throws {
     let state = root.url.appending(path: "state").path
     let destination = root.url.appending(path: "document").path
     let base = ["write", "--state", state, "--destination", destination]
-    let usage = "usage: FlyrailInterop differential|render-hooks|encode|decode|write|install|update|inspect|" +
+    let usage =
+        "usage: FlyrailInterop differential|render-hooks|loadout-activation|encode|decode|write|install|update|inspect|" +
         "remove|recover|records|hold|observe [options]"
     let cases: [([String], String)] = [
         ([], usage), (["unknown"], usage),

@@ -10,6 +10,7 @@ package final class NativeTransactionLocks {
 
     package init(
         target: InstallationTarget, bundleID: String, resources requested: [ResourceRef], timeout: Duration,
+        metadataOnly: Set<ResourceRef> = [], validateResources: () throws -> Void = {},
         validateIndex: () throws -> Void,
     ) throws {
         let store = target.store
@@ -22,11 +23,14 @@ package final class NativeTransactionLocks {
             try validateIndex()
             let resources = destinationOrder(Array(Set(requested)))
             for resource in resources {
-                try ResourceAdmission.validateKind(resource)
                 let lock = try StateRecords.lock(
                     store, name: StateKey.resourceLock(resource.destination), timeout: timeout,
                 )
                 locks.append(lock)
+            }
+            try validateResources()
+            for resource in resources where !metadataOnly.contains(resource) {
+                try ResourceAdmission.validateKind(resource)
                 created += try NativeTransactionDirectory.createParents(of: resource.destination)
                 try ResourceAdmission.admit(resource, store: store)
             }

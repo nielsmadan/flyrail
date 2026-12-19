@@ -5,7 +5,8 @@ package func runInterop(
     arguments: [String], standardInput: FileHandle, standardOutput: FileHandle, standardError: FileHandle,
 ) -> Int32 {
     guard let name = arguments.first, let command = InteropCommand(rawValue: name) else {
-        let commands = "differential|render-hooks|encode|decode|write|install|update|inspect|remove|recover|records|hold|observe"
+        let commands = "differential|render-hooks|loadout-activation|encode|decode|write|install|update|inspect|" +
+            "remove|recover|records|hold|observe"
         try? standardError.write(contentsOf: Data("usage: FlyrailInterop \(commands) [options]\n".utf8))
         return 1
     }
@@ -32,6 +33,11 @@ package func runInterop(
         if command == .renderHooks {
             guard arguments.count == 1 else { throw FlyrailValueError("unexpected hook rendering arguments") }
             try standardOutput.write(contentsOf: InteropHookRendering.run(boundedStateInput(standardInput)))
+            return 0
+        }
+        if command == .loadoutActivation {
+            guard arguments.count == 1 else { throw FlyrailValueError("unexpected activation arguments") }
+            try standardOutput.write(contentsOf: InteropLoadoutActivation.run(boundedStateInput(standardInput)))
             return 0
         }
         if command == .observe {

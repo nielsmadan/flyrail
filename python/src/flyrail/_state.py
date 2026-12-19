@@ -8,9 +8,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
-from flyrail._codec import decode, encode
+from flyrail._codec import LoadoutIndexDecodeError, decode, encode
 from flyrail._observation import ObservationFailure
-from flyrail._resource_models import ResourceRef
+from flyrail._resource_models import Index, IndexRecord, LoadoutIndex, ResourceRef
 from flyrail._validation import portable_path_key
 from flyrail.authority import (
     ResourceAuthority,
@@ -148,6 +148,35 @@ def read_record(store: StateStore, key: str, cls: type[T]) -> T | None:
         raise ObservationFailure(
             ErrorCode.INVALID_STATE, f"{key}: record is not canonical", store.location
         )
+    return value
+
+
+def read_index(store: StateStore, key: str, *, loadout: bool = False) -> IndexRecord | None:
+    data = store.read(key)
+    if data is None:
+        return None
+    try:
+        value = decode(data)
+        if not isinstance(value, Index | LoadoutIndex):
+            raise TypeError("record has the wrong type")
+        loadout = loadout or isinstance(value, LoadoutIndex)
+        index = value.index if isinstance(value, LoadoutIndex) else value
+        if encode(value) != data:
+            raise ValueError("record is not canonical")
+    except (TypeError, ValueError, UnicodeError) as error:
+        message = (
+            "Loadout activation index is invalid"
+            if loadout or isinstance(error, LoadoutIndexDecodeError)
+            else f"{key}: {error}"
+        )
+        raise ObservationFailure(ErrorCode.INVALID_STATE, message, store.location) from error
+    if key != index_key(index.bundle_id, index.context_digest):
+        message = (
+            "Loadout activation index is invalid"
+            if loadout
+            else "installation index context disagrees"
+        )
+        raise ObservationFailure(ErrorCode.INVALID_STATE, message, store.location)
     return value
 
 

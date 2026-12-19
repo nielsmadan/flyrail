@@ -3,6 +3,37 @@ import Darwin
 import Foundation
 import Testing
 
+@Test
+func installationInspectionDistinguishesInvalidIndexDiagnostics() throws {
+    let store = MemoryStore()
+    let target = try InstallationTarget(store: store)
+    let key = try InstallationIndex.key(bundleID: "team", target: target)
+    let index = try Index(bundleID: "team", contextDigest: target.contextDigest)
+    guard case let .object(fields) = try stateField(index.stateRecord(), "fields") else {
+        throw FlyrailValueError("expected index fields")
+    }
+    let malformedFields = fields.map { name, value in (name, name == "bundle_id" ? .number("1") : value) }
+    let malformed = try StateCodec.encodeRecord(StateCodec.record("Index", malformedFields))
+    let wrapper = try StateCodec.encode(LoadoutIndex(
+        index: index, activationID: randomTransactionID(), phase: .pending, retained: [],
+    ))
+    let cases = try [
+        (Data("{\"fields\":{},\"type\":\"Unknown\"}\n".utf8), "\(key): unknown state record"),
+        (StateCodec.encode(DocumentProvenance()), "\(key): record has the wrong type"),
+        (malformed, "\(key): invalid state record"),
+        (Data(wrapper.dropLast()), "Loadout activation index is invalid"),
+        (Data([0xEF, 0xBB, 0xBF]) + wrapper, "Loadout activation index is invalid"),
+    ]
+    var previous: Data?
+    for (bytes, message) in cases {
+        try #require(try store.write(key, value: bytes, expected: previous))
+        let observation = try inspectInstallation(bundleID: "team", target: target)
+        #expect(observation.error == TargetError(code: .invalidState, message: message))
+        #expect(try store.read(key) == bytes)
+        previous = bytes
+    }
+}
+
 private final class LockRecordingStore: StateStore, @unchecked Sendable {
     private let inner: any StateStore
     private let guardLock = NSLock()

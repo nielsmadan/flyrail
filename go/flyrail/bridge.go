@@ -1,6 +1,7 @@
 package flyrail
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -74,6 +75,8 @@ func bridgeCanonicalStateRecord(raw []byte) ([]byte, error) {
 	switch tag, _ := record.Get("type"); stringOf(tag) {
 	case "Index":
 		return canonicalStateRecord(raw, indexFromState)
+	case "LoadoutIndex":
+		return stateTranscoders["LoadoutIndex"](raw, "LoadoutIndex")
 	case "Journal":
 		return canonicalStateRecord(raw, journalFromState)
 	case "Preparation":
@@ -92,7 +95,11 @@ func transcodeAs[T stateRecord](from func(jsonx.Value) (T, error)) func([]byte, 
 		if err != nil {
 			return nil, err
 		}
-		return encodeRecord(value), nil
+		canonical := encodeRecord(value)
+		if tag == "LoadoutIndex" && !bytes.Equal(raw, canonical) {
+			return nil, newValueError("state record is not canonical")
+		}
+		return canonical, nil
 	}
 }
 
@@ -103,6 +110,7 @@ var stateTranscoders = map[string]func([]byte, string) ([]byte, error){
 	"DocumentProvenance": transcodeAs(documentProvenanceFromState),
 	"Generation":         transcodeAs(generationFromState),
 	"Index":              transcodeAs(indexFromState),
+	"LoadoutIndex":       transcodeAs(loadoutIndexFromState),
 	"Journal":            transcodeAs(journalFromState),
 	"Node":               transcodeAs(nodeFromState),
 	"OwnedClaim":         transcodeAs(ownedClaimFromState),

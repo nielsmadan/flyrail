@@ -33,16 +33,17 @@ var barrierBoundaries = map[string]string{"prepare": seams.Prepare, "receipt-com
 type operation func(ctx context.Context, o options, stdin io.Reader, stdout io.Writer) error
 
 var operations = map[string]operation{
-	"encode":  encodeCommand,
-	"write":   writeCommand,
-	"install": writeCommand,
-	"update":  writeCommand,
-	"inspect": inspectCommand,
-	"remove":  removeCommand,
-	"recover": recoverCommand,
-	"records": recordsCommand,
-	"hold":    holdCommand,
-	"observe": observeCommand,
+	"encode":             encodeCommand,
+	"write":              writeCommand,
+	"install":            writeCommand,
+	"update":             writeCommand,
+	"inspect":            inspectCommand,
+	"remove":             removeCommand,
+	"recover":            recoverCommand,
+	"records":            recordsCommand,
+	"hold":               holdCommand,
+	"observe":            observeCommand,
+	"loadout-activation": loadoutActivationCommand,
 }
 
 func emit(stdout io.Writer, value jsonx.Value) error {

@@ -3,10 +3,10 @@
 use crate::authority::{
     ResourceAuthority, physical_location, sha256_hex, transaction_entries, transaction_path,
 };
-use crate::codec::{StateCodec, decode_metadata, encode};
+use crate::codec::{StateCodec, decode_index, decode_metadata, encode};
 use crate::observations::{ErrorCode, TargetError};
 use crate::resource_io::error_detail;
-use crate::resource_models::{Index, ResourceRef};
+use crate::resource_models::{IndexRecord, ResourceRef};
 use crate::stores::{StateStore, StoreError, StoreLock};
 use crate::validation::portable_path_key;
 use sha2::{Digest as _, Sha256};
@@ -69,6 +69,42 @@ pub(crate) fn read_record<T: StateCodec>(
     Ok(Some(value))
 }
 
+pub(crate) fn read_index(
+    store: &dyn StateStore,
+    key: &str,
+    loadout: bool,
+) -> Result<Option<IndexRecord>, TargetError> {
+    let Some(bytes) = store.read(key).map_err(store_failure)? else {
+        return Ok(None);
+    };
+    let invalid = |loadout, message: String| {
+        state_failure(
+            store,
+            ErrorCode::InvalidState,
+            if loadout {
+                String::from("Loadout activation index is invalid")
+            } else {
+                message
+            },
+        )
+    };
+    let record = decode_index(&bytes)
+        .map_err(|(wrapper, error)| invalid(loadout || wrapper, format!("{key}: {error}")))?;
+    let wrapper = record.loadout().is_some();
+    let loadout = loadout || wrapper;
+    if !wrapper && encode(&record) != bytes {
+        return Err(invalid(loadout, format!("{key}: record is not canonical")));
+    }
+    let index = record.index();
+    if index_key(index.bundle_id(), index.context_digest()) != key {
+        return Err(invalid(
+            loadout,
+            String::from("installation index context disagrees"),
+        ));
+    }
+    Ok(Some(record))
+}
+
 pub(crate) fn write_record<T: StateCodec>(
     store: &dyn StateStore,
     key: &str,
@@ -109,10 +145,10 @@ pub(crate) fn delete_record<T: StateCodec>(
     }
 }
 
-pub(crate) fn require_index(
+pub(crate) fn require_index<T: StateCodec>(
     store: &dyn StateStore,
     key: &str,
-    expected: Option<&Index>,
+    expected: Option<&T>,
 ) -> Result<(), TargetError> {
     if store.read(key).map_err(store_failure)? != expected.map(encode) {
         return Err(state_failure(
@@ -358,7 +394,83 @@ pub(crate) fn hierarchy_conflicts(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::codec::decode;
+    use crate::resource_models::{Index, LoadoutIndex};
     use crate::stores::MemoryStore;
+
+    #[test]
+    fn activation_index_reader_checks_shared_wire_vectors() {
+        let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec");
+        if !spec.exists() {
+            return;
+        }
+        let fixture = std::fs::read(spec.join("fixtures/loadout-activation.json"))
+            .expect("activation fixture");
+        let document: serde_json::Value = serde_json::from_slice(&fixture).expect("fixture JSON");
+        for vector in document
+            .get("records")
+            .and_then(serde_json::Value::as_array)
+            .expect("records")
+        {
+            let name = vector
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .expect("name");
+            let key = vector
+                .get("key")
+                .and_then(serde_json::Value::as_str)
+                .expect("key");
+            let bytes = vector
+                .get("utf8")
+                .and_then(serde_json::Value::as_str)
+                .expect("bytes")
+                .as_bytes();
+            match vector.get("decode").and_then(serde_json::Value::as_str) {
+                Some("Index") => assert_eq!(
+                    encode(&decode::<Index>(bytes).expect(name)),
+                    bytes,
+                    "{name}"
+                ),
+                Some("LoadoutIndex") => assert_eq!(
+                    encode(&decode::<LoadoutIndex>(bytes).expect(name)),
+                    bytes,
+                    "{name}"
+                ),
+                rejected => {
+                    assert_eq!(rejected, None, "{name}");
+                    assert!(decode::<LoadoutIndex>(bytes).is_err(), "{name}");
+                }
+            }
+            let store = MemoryStore::new();
+            assert!(store.write(key, bytes, None).expect("write fixture"));
+            let parsed = read_index(&store, key, true);
+            if name == "missing-final-lf" {
+                let error = read_index(&store, key, false).expect_err(name);
+                assert_eq!(error.code(), ErrorCode::InvalidState, "{name}");
+                assert_eq!(
+                    error.message(),
+                    "Loadout activation index is invalid",
+                    "{name}"
+                );
+            }
+            if vector.get("error").is_some_and(serde_json::Value::is_null) {
+                let record = parsed.expect(name).expect("index");
+                assert_eq!(encode(&record), bytes, "{name}");
+            } else {
+                let error = parsed.expect_err(name);
+                assert_eq!(error.code(), ErrorCode::InvalidState, "{name}");
+                assert_eq!(
+                    error.message(),
+                    "Loadout activation index is invalid",
+                    "{name}"
+                );
+            }
+            assert_eq!(
+                store.read(key).expect("stored bytes").as_deref(),
+                Some(bytes)
+            );
+        }
+    }
 
     fn index() -> Index {
         Index::new(

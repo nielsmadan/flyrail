@@ -1,4 +1,4 @@
-# Resource state encoding, schema 2
+# Resource state encoding
 
 All bundle input formats use the same resource receipts and installation indexes.
 A physical document, tree or skill container has one authority, held in the
@@ -13,7 +13,7 @@ sibling metadata files for it. Each record and lock uses a fixed key:
 
 | Store key | Record |
 | --- | --- |
-| `index/<bundle-id>/<context-digest>` | `Index` |
+| `index/<bundle-id>/<context-digest>` | `Index` or `LoadoutIndex` |
 | `resource/<destination-key>/authority` | `ResourceRef` |
 | `resource/<destination-key>/receipt` | `Receipt` |
 | `resource/<destination-key>/preparation` | `Preparation` |
@@ -79,8 +79,9 @@ default. Empty requirement sequences are encoded as `[]`, never omitted.
 
 These tags are wire names; another language may expose idiomatic native types.
 Paths reject traversal. Identifiers/digests use their separately validated
-contracts. Transaction IDs are 32 lowercase hexadecimal characters; SHA-256
-digests are 64. Every schema field is integer `2`.
+contracts. Transaction IDs are 32 lowercase hexadecimal characters and SHA-256
+digests are 64. Resource records and `Index` use integer `2` for their
+schema version. `LoadoutIndex` has its own schema version.
 
 | Record tag | Required fields |
 | --- | --- |
@@ -90,6 +91,7 @@ digests are 64. Every schema field is integer `2`.
 | `DocumentSchema` | `format`, `key`, `value` |
 | `Generation` | `version`, `bundle_digest`, `render_digest`, `membership` |
 | `Index` | `bundle_id`, `context_digest`, `current`, `pending`, `previous`, `residual`, `schema_version` |
+| `LoadoutIndex` | `index`, `activation_id`, `phase`, `retained`, `schema_version` |
 | `Preparation` | `resource`, `transaction_id`, `directory`, `schema_version` |
 | `Journal` | `resource`, `previous`, `receipt`, `before`, `staged`, `published`, `backup`, `ancestors`, `schema_version` |
 | `Revision` | `nodes` |
@@ -107,6 +109,9 @@ persist all fields, including selected syntax, separator and TOML layout bytes.
 `key` is a top-level object-key string, and `value` uses the semantic scalar
 encoding above. Its fields match the [configuration model](configuration-format.md#bundle-and-rendering-digests),
 with values encoded by the state rules in this document.
+
+`LoadoutActivationPhase` is `pending`, `cleanup-pending` or `confirmed` in
+a persisted record. The `untracked` observation has no persisted phase.
 
 ## Receipt validation
 
@@ -153,9 +158,50 @@ encoding. Readers require the requested bundle and context to match. The index
 locates claims; it never grants ownership or overrides a resource receipt. See
 [index lifecycle](configuration-state.md).
 
+### Loadout index
+
+`LoadoutIndex` uses integer schema version `1`. Its `index` is the complete
+schema-2 `Index` record. Validate the nested index exactly as a standalone
+index, including the bundle and context in the store key. Its
+`activation_id` is a string of 32 lowercase hexadecimal characters. The
+`phase` uses `{"enum":"LoadoutActivationPhase","value":"pending"}` syntax.
+Only `pending` can contain a nested pending, previous or residual membership.
+During source admission, the nested `previous` can include receipt-backed claims
+from several interrupted generations. Its descriptor anchors the record and each
+carried claim retains its own receipt attribution. See the
+[admission rules](configuration-state.md#loadout-membership-and-scope-protection)
+for the descriptor, canonical ordering and receipt requirements.
+
+`retained` is a sequence of `[ResourceRef, claim IDs]` pairs. Each claim ID
+sequence is nonempty, sorted in ascending ASCII order, and consists of
+64-character lowercase hexadecimal IDs. Destinations are unique and strictly
+ordered by the UTF-8 bytes of their canonical slash form. Claim IDs are unique
+across the sequence. Reject resource kinds that disagree at the same destination
+anywhere in the nested index and retained references. The same resource and
+claim can appear in both the nested index and `retained`. A `confirmed` record
+has empty `retained`. The nested index can be empty after source removal.
+
+Readers require exactly the five wrapper fields. They validate the whole
+envelope and require canonical UTF-8 JSON bytes including the trailing LF.
+Retention relies on the authority-bound receipt at each referenced resource.
+A retained claim must match its explicit ID, bundle and installation scope,
+and must be an immutable runtime asset in the recorded location. Missing
+receipts and ownership mismatches are invalid state. A valid receipt without
+the referenced claim can record a completed retirement under
+`cleanup-pending`, as specified in the [activation lifecycle](loadout.md#confirmation).
+
+The wrapper is written at the ordinary index key. All index compare-and-set
+operations carry the full encoded record. A standalone schema-2 `Index` is
+still a valid record with the same bytes, including at a legacy Loadout key.
+Only surviving explicit membership can establish exact scope protection at
+migration. Residual entries carry destination references.
+An older reader encounters an unknown tag at the same key after migration
+and fails before resource mutation.
+
 State hashes detect inconsistent data, not a malicious writer able to rewrite
 state and hashes together. Full synthetic records and executable recovery cases
-live in `fixtures/configurations.json`.
+live in `fixtures/configurations.json`. Exact wrapper and legacy byte vectors
+live in `fixtures/loadout-activation.json`.
 
 ## Security evidence framing
 

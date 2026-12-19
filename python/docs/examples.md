@@ -7,6 +7,8 @@ host command and four explicit `ai` subcommands. They use only Flyrail's public
 API and standard-library argument parsing, reporting and exit handling.
 Checksum also offers a [combined `config` interface](../examples/packaged/README.md#combined-configuration)
 for all four families, with explicit project/agent routing and source-free removal.
+The Loadout walkthrough shows source selection, publication and host confirmation
+with the same public API. [Loadout integration example](integration.md#install-into-a-global-loadout-source)
 
 | Distribution | Installed command | Bundle source | Host version | Bundle label |
 | --- | --- | --- | --- | --- |

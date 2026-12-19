@@ -130,6 +130,15 @@ jobs:
           swift test --scratch-path .cache/swift -Xswiftc -warnings-as-errors \
             --filter packagedHookRuntimeExecutesSharedHarnesses
 
+      - name: Verify Swift and Python Loadout activation handoff
+        working-directory: release-source
+        run: |
+          evidence="$(mktemp -d .cache/swift-loadout-activation.XXXXXX)"
+          python/.venv/bin/python -B spec/check_loadout_interop.py --check-activation-fixture \
+            --activation-driver 'swift=[".cache/swift/debug/FlyrailInterop","loadout-activation"]' \
+            --activation-driver 'python=["python/.venv/bin/python","-B","python/tests/loadout_activation_driver.py"]' \
+            --evidence "$evidence/handoff"
+
       - name: Verify extracted package
         working-directory: release-source
         run: python/.venv/bin/python -B swift/scripts/package_qa.py

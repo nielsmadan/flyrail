@@ -54,14 +54,7 @@ func installationKey(identifier string, t *InstallationTarget) string {
 }
 
 func installationIndex(ctx context.Context, identifier string, t *InstallationTarget) (*index, *TargetError) {
-	recorded, ok, failed := readRecord(ctx, t.store, installationKey(identifier, t), "Index", indexFromState)
-	if failed != nil || !ok {
-		return nil, failed
-	}
-	if recorded.bundleID != identifier || recorded.contextDigest != t.ContextDigest() {
-		return nil, stateFailure(t.store, CodeInvalidState, "installation index context disagrees")
-	}
-	return &recorded, nil
+	return readInstallationIndex(ctx, t.store, installationKey(identifier, t), t.Context()["destination"] == "loadout")
 }
 
 func sameOptionalIndex(a, b *index) bool {
@@ -259,7 +252,7 @@ func assetEdges(plans []ResourcePlan, plan ResourcePlan, refs map[string]Resourc
 			}
 			if oldAsset != nil && newAsset == nil {
 				if next != nil && containsRequirement(next.requirements, required) {
-					return nil, newValueError("cannot retire an asset with an active reference")
+					return nil, newValueError(activeReferenceRetirement)
 				}
 				edges = append(edges, edge{from: resource, to: plan.resource})
 			}
@@ -473,6 +466,7 @@ type previewRequest struct {
 	target          *InstallationTarget
 	acquisition     Acquisition
 	replaceModified bool
+	loadoutSource   bool
 }
 
 func (r previewRequest) empty(failed *TargetError) *LifecyclePreview {
@@ -483,6 +477,7 @@ func (r previewRequest) empty(failed *TargetError) *LifecyclePreview {
 		target:          r.target,
 		acquisition:     r.acquisition,
 		replaceModified: r.replaceModified,
+		loadoutSource:   r.loadoutSource,
 		err:             failed,
 	}
 }
@@ -492,6 +487,9 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 	recorded, failed := installationIndex(ctx, r.identifier, t)
 	if failed != nil {
 		return nil, targetBuild(failed)
+	}
+	if recorded != nil && recorded.activation != nil && !r.loadoutSource {
+		return nil, targetBuild(stateFailure(t.store, CodeConflict, directLoadoutWrite))
 	}
 	resolved, failed := resolveArtifacts(ctx, r.rendered)
 	if failed != nil {
@@ -510,9 +508,79 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 		return nil, built
 	}
 	normalized, normalizedStable := sortedRequirements(requirements), sortedRequirements(stable)
+	scopes, failed := loadoutScopeIndexes(ctx, r.identifier, t, refs)
+	if failed != nil {
+		return nil, targetBuild(failed)
+	}
+	var remaining []membership
+	var completed []receipt
+	cleanup := recorded != nil && recorded.activation != nil && recorded.activation.phase == LoadoutActivationCleanupPending
+	if cleanup {
+		recovering, failed := hasResourceRecovery(ctx, t, refs)
+		if failed != nil {
+			return nil, targetBuild(failed)
+		}
+		if recovering {
+			return nil, targetBuild(failure(CodeRecoveryNeeded, recoverActivation, ""))
+		}
+		acquired := make([]ResourceRef, 0, len(selected))
+		for _, ref := range refs {
+			if len(selected[refKey(ref)]) != 0 {
+				acquired = append(acquired, ref)
+			}
+		}
+		remaining, completed, failed = retainedState(ctx, t, *recorded, acquired)
+		if failed != nil {
+			return nil, targetBuild(failed)
+		}
+	}
+	snapshots, failed := snapshotResources(ctx, t.store, refs, completed)
+	if failed != nil {
+		return nil, targetBuild(failed)
+	}
+	var retention sourceRetention
+	var ownsClaim func(requirement) bool
+	if r.loadoutSource {
+		for _, ref := range refs {
+			if len(snapshots[ref].recoveryPaths) != 0 {
+				return nil, targetBuild(failure(CodeRecoveryNeeded, recoverActivation, ""))
+			}
+		}
+		sourceClaims, failed := observedLoadoutSourceClaims(ctx, t, r.identifier, recorded, refs, snapshots, selected)
+		if failed != nil {
+			return nil, targetBuild(failed)
+		}
+		if recorded != nil && recorded.activation != nil && !cleanup {
+			remaining, _, failed = retainedState(ctx, t, *recorded, nil)
+			if failed != nil {
+				return nil, targetBuild(failed)
+			}
+		}
+		desired, built := desiredSourceClaims(refs, selected)
+		if built != nil {
+			return nil, built
+		}
+		if failed := protectPreservedSourceDependencies(snapshots, sourceClaims.owned, desired); failed != nil {
+			return nil, targetBuild(failed)
+		}
+		retention, failed = planSourceRetention(ctx, t, recorded, refs, snapshots, sourceClaims, desired, normalized, normalizedStable, r.replaceModified, remaining)
+		if failed != nil {
+			return nil, targetBuild(failed)
+		}
+		ownsClaim = func(key requirement) bool {
+			_, matched := sourceClaims.owned[key]
+			return matched
+		}
+	} else if failed := protectLoadoutScopes(ctx, t.store, scopes, snapshots.receipts(refs)); failed != nil {
+		return nil, targetBuild(failed)
+	}
 	plans := make([]ResourcePlan, 0, len(refs))
 	for _, reference := range refs {
-		plan, failed := planResource(ctx, t.store, planInputs{
+		snapshot, relevant := snapshots[reference]
+		if !relevant {
+			continue
+		}
+		plan, failed := planObservedResource(t.store, planInputs{
 			reference:          reference,
 			identifier:         r.identifier,
 			bundle:             r.bundle,
@@ -522,7 +590,9 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 			replaceModified:    r.replaceModified,
 			requirements:       normalized,
 			stableRequirements: normalizedStable,
-		})
+			ownsClaim:          ownsClaim,
+			preserveClaims:     resourceClaimIDs(retention.members, reference),
+		}, snapshot)
 		if failed != nil {
 			return nil, targetBuild(failed)
 		}
@@ -530,6 +600,9 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 			plan = plan.withError(missingReceipt(reference))
 		}
 		plans = append(plans, plan)
+	}
+	if failed := protectLoadoutRequirements(retention, plans); failed != nil {
+		return nil, targetBuild(failed)
 	}
 	if !slices.ContainsFunc(plans, func(plan ResourcePlan) bool { return plan.err != nil }) {
 		ordered, invalid := orderPlans(plans, r.rendered, resolved)
@@ -546,6 +619,9 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 	preview.index = recorded
 	preview.generation = planned
 	preview.resources = plans
+	preview.retained = retention.members
+	preview.scopeIndexes = scopes
+	preview.completed = completed
 	if !r.rendered.Supported() {
 		preview.err = unsupportedRendering()
 	}
@@ -576,8 +652,11 @@ func observedResource(ctx context.Context, t *InstallationTarget, reference Reso
 	}, nil
 }
 
-func inspectResource(ctx context.Context, t *InstallationTarget, recorded *index, reference ResourceRef) ResourceObservation {
+func inspectResource(ctx context.Context, t *InstallationTarget, recorded *index, reference ResourceRef, requireAuthority bool) ResourceObservation {
 	failed := checkReceipt(ctx, t, recorded, reference)
+	if failed == nil && requireAuthority {
+		failed = requireLoadoutAuthority(ctx, t.store, reference)
+	}
 	if failed == nil {
 		var item ResourceObservation
 		if item, failed = observedResource(ctx, t, reference); failed == nil {
@@ -591,35 +670,51 @@ func claimKey(destination, claimID string) string {
 	return pathKey(destination) + "\x01" + claimID
 }
 
-func intactResource(resource ResourceObservation, bundleID string, current *generation) bool {
+func intactResource(resource ResourceObservation, bundleID string, current *generation, prefix string) bool {
 	return resource.Err == nil && len(resource.RecoveryPaths) == 0 &&
 		!slices.ContainsFunc(resource.Claims, func(claim ClaimObservation) bool {
 			return claim.BundleID == bundleID && (current == nil ||
 				claim.Version != current.version ||
 				claim.BundleDigest != current.bundleDigest ||
 				claim.RenderDigest != current.renderDigest ||
+				!strings.HasPrefix(claim.ArtifactID, prefix) ||
 				claim.Status != EditCurrent)
 		})
 }
 
 func inspect(ctx context.Context, bundleID string, t *InstallationTarget) InstallationObservation {
-	observation := InstallationObservation{BundleID: bundleID, Target: t}
 	recorded, failed := installationIndex(ctx, bundleID, t)
 	if failed != nil {
-		observation.Err = failed
+		return InstallationObservation{BundleID: bundleID, Target: t, Err: failed}
+	}
+	return inspectRecorded(ctx, bundleID, t, recorded)
+}
+
+func inspectRecorded(ctx context.Context, bundleID string, t *InstallationTarget, recorded *index) InstallationObservation {
+	observation := InstallationObservation{BundleID: bundleID, Target: t}
+	if recorded == nil {
 		return observation
 	}
-	var references []ResourceRef
-	if recorded != nil {
-		references = recorded.resources()
+	current := recorded.current
+	observation.Pending = recorded.incomplete()
+	source := *recorded
+	source.activation = nil
+	var retainedOnly claimSet
+	prefix := ""
+	if recorded.activation != nil {
+		prefix = scopePrefix(recorded.contextDigest)
+		retainedOnly = membershipClaims(recorded.activation.retained)
+		for claim := range generationClaims(current) {
+			delete(retainedOnly, claim)
+		}
 	}
-	for _, reference := range references {
-		observation.Resources = append(observation.Resources, inspectResource(ctx, t, recorded, reference))
-	}
-	var current *generation
-	if recorded != nil {
-		current = recorded.current
-		observation.Pending = recorded.pending != nil || recorded.previous != nil || len(recorded.residual) > 0
+	for _, reference := range source.sourceResources() {
+		active := recorded.activation != nil && current != nil && len(resourceClaimIDs(current.membership, reference)) != 0
+		resource := inspectResource(ctx, t, &source, reference, active)
+		resource.Claims = slices.DeleteFunc(resource.Claims, func(claim ClaimObservation) bool {
+			return claim.BundleID == bundleID && retainedOnly[requirement{path: reference.Destination, identifier: claim.ClaimID}]
+		})
+		observation.Resources = append(observation.Resources, resource)
 	}
 	actual := map[string]bool{}
 	for _, resource := range observation.Resources {
@@ -641,7 +736,7 @@ func inspect(ctx context.Context, bundleID string, t *InstallationTarget) Instal
 		observation.RenderDigest = current.renderDigest
 	}
 	intact := !slices.ContainsFunc(observation.Resources, func(resource ResourceObservation) bool {
-		return !intactResource(resource, bundleID, current)
+		return !intactResource(resource, bundleID, current, prefix)
 	})
 	observation.Current = current != nil && !observation.Pending && intact && sameKeys(actual, expected)
 	return observation
@@ -725,8 +820,23 @@ func fresh(ctx context.Context, preview *LifecyclePreview, created []ancestor) (
 	if failed := requireIndex(ctx, t.store, installationKey(preview.bundleID, t), preview.index); failed != nil {
 		return nil, failed
 	}
+	if failed := requireLoadoutScopes(ctx, preview.bundleID, t, preview.lockReferences(), preview.scopeIndexes); failed != nil {
+		return nil, failed
+	}
+	if failed := requireCompletedRetirements(ctx, t, preview.completed); failed != nil {
+		return nil, failed
+	}
+	var recordedResources []ResourceRef
+	if preview.index != nil && (preview.loadoutSource || preview.confirmation != nil) {
+		recordedResources = preview.index.resources()
+	}
 	resources := make([]ResourcePlan, 0, len(preview.resources))
 	for _, plan := range preview.resources {
+		if plan.previous != nil && containsRef(recordedResources, plan.resource) {
+			if failed := requireLoadoutAuthority(ctx, t.store, plan.resource); failed != nil {
+				return nil, failed
+			}
+		}
 		refreshed, failed := freshPlan(ctx, t, plan, created)
 		if failed != nil {
 			return nil, failed
@@ -761,7 +871,7 @@ func recoveryPaths(ctx context.Context, t *InstallationTarget, reference Resourc
 }
 
 func acquireLocks(ctx context.Context, identifier string, t *InstallationTarget, expected *index, refs []ResourceRef, timeout time.Duration) (*transactionLocks, *TargetError) {
-	return acquireTransactionLocks(ctx, t.store, installationKey(identifier, t), refs, timeout, func() *TargetError {
+	return lockTransaction(ctx, t.store, installationKey(identifier, t), refs, timeout, func() *TargetError {
 		current, failed := installationIndex(ctx, identifier, t)
 		if failed != nil {
 			return failed
@@ -774,9 +884,11 @@ func acquireLocks(ctx context.Context, identifier string, t *InstallationTarget,
 }
 
 func unchangedPlans(plans []ResourcePlan) bool {
-	return !slices.ContainsFunc(plans, func(plan ResourcePlan) bool {
-		return !plan.before.equal(plan.after) || plan.previous == nil || !sameRecord(*plan.previous, plan.receipt)
-	})
+	return !slices.ContainsFunc(plans, resourceChanges)
+}
+
+func resourceChanges(plan ResourcePlan) bool {
+	return !plan.before.equal(plan.after) || plan.previous == nil || !sameRecord(*plan.previous, plan.receipt)
 }
 
 func planResources(plans []ResourcePlan) []ResourceRef {
@@ -816,14 +928,81 @@ func resourceResults(ctx context.Context, t *InstallationTarget, plans []Resourc
 
 func firstPlanError(preview *LifecyclePreview) *TargetError {
 	if preview.err != nil {
-		return preview.err
+		return preview.Err()
 	}
 	for _, plan := range preview.resources {
 		if plan.err != nil {
-			return plan.err
+			return plan.Err()
 		}
 	}
 	return nil
+}
+
+func lifecycleTransition(p *LifecyclePreview) (pending, completed *index, failed *TargetError) {
+	t := p.target
+	recorded := p.index
+	if token := p.confirmation; token != nil {
+		if recorded == nil || recorded.activation == nil || !token.matches(*recorded) || token.contextDigest != t.ContextDigest() {
+			return nil, nil, stateFailure(t.store, CodeConflict, directLoadoutWrite)
+		}
+		if recorded.activation.phase == LoadoutActivationConfirmed {
+			return nil, nil, nil
+		}
+		next, err := recorded.withActivation(token.activationID, LoadoutActivationCleanupPending, recorded.activation.retained)
+		if err != nil {
+			return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+		}
+		final, err := transactionCompletion(next)
+		if err != nil {
+			return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+		}
+		return &next, &final, nil
+	}
+	wrapped := recorded != nil && recorded.activation != nil
+	if wrapped && !p.loadoutSource {
+		return nil, nil, stateFailure(t.store, CodeConflict, directLoadoutWrite)
+	}
+	migrating := p.loadoutSource && recorded != nil && !wrapped
+	settled := recorded != nil && !recorded.incomplete() && sameOptionalGeneration(recorded.current, p.generation)
+	if unchangedPlans(p.resources) && (settled && !migrating || recorded == nil && p.bundle == nil) {
+		return nil, nil, nil
+	}
+	refs := planResources(p.resources)
+	if wrapped {
+		sourceRefs := recorded.sourceResources()
+		if p.generation != nil {
+			for _, member := range p.generation.membership {
+				sourceRefs = append(sourceRefs, member.resource)
+			}
+		}
+		refs = nil
+		for _, plan := range p.resources {
+			if containsRef(sourceRefs, plan.resource) || resourceChanges(plan) {
+				refs = append(refs, plan.resource)
+			}
+		}
+	}
+	next, err := pendingIndex(p.bundleID, t.ContextDigest(), recorded, p.generation, refs)
+	if err != nil {
+		return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+	}
+	if p.loadoutSource {
+		if recorded != nil {
+			next.previous, err = loadoutPrevious(*recorded, p.resources)
+			if err != nil {
+				return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+			}
+		}
+		next, err = next.withActivation(newTransactionID(), LoadoutActivationPending, p.retained)
+		if err != nil {
+			return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+		}
+	}
+	final, err := transactionCompletion(next)
+	if err != nil {
+		return nil, nil, stateFailure(t.store, CodeInvalidState, err.Error())
+	}
+	return &next, &final, nil
 }
 
 func runLocked(ctx context.Context, preview *LifecyclePreview, locks *transactionLocks) InstallationResult {
@@ -838,25 +1017,31 @@ func runLocked(ctx context.Context, preview *LifecyclePreview, locks *transactio
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
-	unchanged := unchangedPlans(refreshed.resources)
-	settled := refreshed.index != nil && sameOptionalGeneration(refreshed.index.current, refreshed.generation) &&
-		refreshed.index.pending == nil && len(refreshed.index.residual) == 0
-	if unchanged && settled {
-		return InstallationResult{Status: StatusUnchanged, Observation: inspect(ctx, identifier, t), Notices: refreshed.rendered.Notices()}
+	pending, completed, failed := lifecycleTransition(refreshed)
+	if failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
 	}
-	if unchanged && refreshed.index == nil && refreshed.bundle == nil {
-		return InstallationResult{Status: StatusUnchanged, Observation: inspect(ctx, identifier, t)}
+	if pending != nil && refreshed.confirmation != nil {
+		if failed := storeFailure(ctx.Err()); failed != nil {
+			return failedResult(ctx, identifier, t, failed, nil)
+		}
+		if failed := locks.prepareStore(); failed != nil {
+			return failedResult(ctx, identifier, t, failed, nil)
+		}
 	}
-	digest := t.ContextDigest()
-	pending, err := pendingIndex(identifier, digest, refreshed.index, refreshed.generation, planResources(refreshed.resources))
-	if err != nil {
-		return failedResult(ctx, identifier, t, stateFailure(t.store, CodeInvalidState, err.Error()), nil)
+	if pending != nil || !refreshed.loadoutSource && refreshed.confirmation == nil {
+		if failed := locks.admitResources(ctx, refreshed.completed); failed != nil {
+			return failedResult(ctx, identifier, t, failed, nil)
+		}
+		refreshed, failed = fresh(ctx, refreshed, locks.created)
+		if failed != nil {
+			return failedResult(ctx, identifier, t, failed, nil)
+		}
 	}
-	completed, err := completedIndex(identifier, digest, refreshed.generation)
-	if err != nil {
-		return failedResult(ctx, identifier, t, stateFailure(t.store, CodeInvalidState, err.Error()), nil)
+	if pending == nil {
+		return InstallationResult{Status: StatusUnchanged, Observation: inspectRecorded(ctx, identifier, t, refreshed.index), Notices: refreshed.rendered.Notices()}
 	}
-	outcome, failed := executeTransaction(ctx, locks, refreshed.resources, refreshed.index, pending, completed, refreshed.readPreconditions...)
+	outcome, failed := executeTransaction(ctx, locks, refreshed.resources, refreshed.index, *pending, *completed, refreshed.readPreconditions...)
 	ctx = context.WithoutCancel(ctx)
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
@@ -891,7 +1076,7 @@ func apply(ctx context.Context, preview *LifecyclePreview, timeout time.Duration
 	if _, failed := fresh(ctx, preview, nil); failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
-	locks, failed := acquireLocks(ctx, identifier, t, preview.index, planResources(preview.resources), timeout)
+	locks, failed := acquireLocks(ctx, identifier, t, preview.index, preview.lockReferences(), timeout)
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
@@ -907,10 +1092,17 @@ func recoverLocked(ctx context.Context, identifier string, t *InstallationTarget
 	if !sameOptionalIndex(current, recorded) {
 		return failedResult(ctx, identifier, t, stateFailure(t.store, CodeConcurrentChange, "index changed while acquiring locks"), nil)
 	}
-	for _, reference := range refs {
-		if failed := checkReceipt(ctx, t, recorded, reference); failed != nil {
+	cleanup := recorded != nil && recorded.activation != nil && recorded.activation.phase == LoadoutActivationCleanupPending
+	if failed := checkRecoveryMetadata(ctx, t, recorded, refs, cleanup); failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
+	}
+	if !cleanup {
+		if failed := locks.admitResources(ctx, nil); failed != nil {
 			return failedResult(ctx, identifier, t, failed, nil)
 		}
+	}
+	if failed := storeFailure(ctx.Err()); failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
 	}
 	ctx = context.WithoutCancel(ctx)
 	var results []ResourceResult
@@ -936,13 +1128,84 @@ func recoverLocked(ctx context.Context, identifier string, t *InstallationTarget
 		results = append(results, ResourceResult{Resource: guard.reference, Status: status})
 	}
 	status := StatusUnchanged
+	if cleanup {
+		reconciled, failed := reconcileLoadoutCleanup(ctx, t, *recorded, refs, locks.indexKey)
+		if failed != nil {
+			status = StatusFailed
+			if changed {
+				status = StatusPartial
+			}
+			return InstallationResult{Status: status, Observation: inspect(ctx, identifier, t), Resources: results, Err: failed}
+		}
+		changed = changed || reconciled
+	}
 	if changed {
 		status = StatusApplied
 	}
 	return InstallationResult{Status: status, Observation: inspect(ctx, identifier, t), Resources: results}
 }
 
+func checkRecoveryMetadata(ctx context.Context, t *InstallationTarget, recorded *index, refs []ResourceRef, cleanup bool) *TargetError {
+	wrapped := recorded != nil && recorded.activation != nil
+	if wrapped && !cleanup {
+		if _, _, failed := retainedState(ctx, t, *recorded, nil); failed != nil {
+			return failed
+		}
+	}
+	for _, ref := range refs {
+		if failed := checkReceipt(ctx, t, recorded, ref); failed != nil {
+			return failed
+		}
+		if wrapped {
+			previous, failed := storedReceipt(ctx, t.store, ref)
+			if failed != nil {
+				return failed
+			}
+			if previous != nil {
+				if failed := requireLoadoutAuthority(ctx, t.store, ref); failed != nil {
+					return failed
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func reconcileLoadoutCleanup(ctx context.Context, t *InstallationTarget, previous index, refs []ResourceRef, key string) (bool, *TargetError) {
+	snapshots, remaining, _, failed := settledLoadoutResources(ctx, t, previous, refs)
+	if failed != nil {
+		return false, failed
+	}
+	for _, ref := range refs {
+		if _, relevant := snapshots[ref]; relevant {
+			if failed := validateKind(ref); failed != nil {
+				return false, failed
+			}
+		}
+	}
+	retire, failed := settledLoadoutClaims(ctx, t, previous, snapshots, remaining, true, nil)
+	if failed != nil {
+		return false, failed
+	}
+	phase := LoadoutActivationCleanupPending
+	if len(retire) == 0 {
+		remaining, phase = nil, LoadoutActivationConfirmed
+	}
+	next, err := previous.withActivation(previous.activation.id, phase, remaining)
+	if err != nil {
+		return false, stateFailure(t.store, CodeInvalidState, err.Error())
+	}
+	if sameRecord(previous, next) {
+		return false, nil
+	}
+	failed = writeRecord(ctx, t.store, key, next, &previous)
+	return failed == nil, failed
+}
+
 func recoverInstallation(ctx context.Context, identifier string, t *InstallationTarget, timeout time.Duration) InstallationResult {
+	if failed := storeFailure(ctx.Err()); failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
+	}
 	recorded, failed := installationIndex(ctx, identifier, t)
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
@@ -971,15 +1234,28 @@ func synchronize(ctx context.Context, r previewRequest, timeout time.Duration) I
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
+	if recorded != nil && recorded.activation != nil {
+		return failedResult(ctx, identifier, t, stateFailure(t.store, CodeConflict, directLoadoutWrite), nil)
+	}
 	refs, built := references(ctx, r.rendered, recorded, t, r.bundle, nil)
 	if built != nil {
 		return failedResult(ctx, identifier, t, built.failure(), nil)
+	}
+	scopes, failed := loadoutScopeIndexes(ctx, identifier, t, refs)
+	if failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
 	}
 	locks, failed := acquireLocks(ctx, identifier, t, recorded, refs, timeout)
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
 	defer func() { _ = locks.Unlock() }()
+	if failed := requireLoadoutScopes(ctx, identifier, t, refs, scopes); failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
+	}
+	if failed := protectSynchronizationScopes(ctx, t, refs, scopes); failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
+	}
 	if recovered := recoverLocked(ctx, identifier, t, recorded, refs, locks); recovered.Err != nil {
 		return recovered
 	}
@@ -988,6 +1264,23 @@ func synchronize(ctx context.Context, r previewRequest, timeout time.Duration) I
 		return failedResult(ctx, identifier, t, built.failure(), nil)
 	}
 	return runLocked(ctx, preview, locks)
+}
+
+func protectSynchronizationScopes(ctx context.Context, t *InstallationTarget, refs []ResourceRef, scopes []scopeIndex) *TargetError {
+	if len(scopes) == 0 {
+		return nil
+	}
+	var receipts []receipt
+	for _, ref := range refs {
+		previous, failed := storedReceipt(ctx, t.store, ref)
+		if failed != nil {
+			return failed
+		}
+		if previous != nil {
+			receipts = append(receipts, *previous)
+		}
+	}
+	return protectLoadoutScopes(ctx, t.store, scopes, receipts)
 }
 
 // Invalid and overlapping requests are argument errors.

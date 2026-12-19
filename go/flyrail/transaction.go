@@ -68,6 +68,7 @@ type transactionLocks struct {
 	index     store.Unlocker
 	resources []*resourceLock
 	created   []ancestor
+	completed []receipt
 }
 
 const preparationDirectoryPrefix = `{"fields":{"directory":{"path":`
@@ -107,46 +108,72 @@ func unencodableStaging(st store.Store) *TargetError {
 
 // Locks the index, then each resource in destination order; every lock gets the full timeout.
 func acquireTransactionLocks(ctx context.Context, st store.Store, indexKey string, references []ResourceRef, timeout time.Duration, validate func() *TargetError) (*transactionLocks, *TargetError) {
-	if failed := unencodableStaging(st); failed != nil {
+	locks, failed := lockTransaction(ctx, st, indexKey, references, timeout, validate)
+	if failed != nil {
 		return nil, failed
 	}
-	created, failed := createStoreParents(st, nil)
-	if failed != nil {
+	if failed := locks.admitResources(ctx, nil); failed != nil {
+		_ = locks.Unlock()
+		return nil, failed
+	}
+	return locks, nil
+}
+
+func lockTransaction(ctx context.Context, st store.Store, indexKey string, references []ResourceRef, timeout time.Duration, validate func() *TargetError) (*transactionLocks, *TargetError) {
+	locks := &transactionLocks{store: st, indexKey: indexKey}
+	if failed := locks.prepareStore(); failed != nil {
 		return nil, failed
 	}
 	index, failed := storeLock(ctx, st, indexKey, timeout)
 	if failed != nil {
 		return nil, failed
 	}
-	locks := &transactionLocks{store: st, indexKey: indexKey, index: index, created: created}
+	locks.index = index
 	if validate != nil {
 		if failed := validate(); failed != nil {
 			_ = locks.Unlock()
 			return nil, failed
 		}
 	}
-	for _, reference := range destinationOrder(references) {
-		if failed := locks.addResource(ctx, reference, timeout); failed != nil {
-			_ = locks.Unlock()
-			return nil, failed
-		}
+	locks.resources, failed = lockResources(ctx, st, references, timeout)
+	if failed != nil {
+		_ = locks.Unlock()
+		return nil, failed
 	}
 	return locks, nil
 }
 
-func (l *transactionLocks) addResource(ctx context.Context, reference ResourceRef, timeout time.Duration) *TargetError {
-	if failed := validateKind(reference); failed != nil {
+func (l *transactionLocks) prepareStore() *TargetError {
+	if failed := unencodableStaging(l.store); failed != nil {
 		return failed
 	}
-	held, failed := acquireResourceLock(ctx, l.store, reference, timeout)
-	if failed != nil {
-		return failed
+	created, failed := createStoreParents(l.store, l.created)
+	if failed == nil {
+		l.created = created
 	}
-	l.resources = append(l.resources, held)
-	if l.created, failed = createParents(reference.Destination, l.created); failed != nil {
-		return failed
+	return failed
+}
+
+func (l *transactionLocks) admitResources(ctx context.Context, completed []receipt) *TargetError {
+	l.completed = completed
+	for _, held := range l.resources {
+		ref := held.reference
+		if slices.ContainsFunc(completed, func(recorded receipt) bool { return resourceRefsEqual(recorded.resource, ref) }) {
+			continue
+		}
+		if failed := validateKind(ref); failed != nil {
+			return failed
+		}
+		created, failed := createParents(ref.Destination, l.created)
+		if failed != nil {
+			return failed
+		}
+		l.created = created
+		if failed := admit(ctx, l.store, ref); failed != nil {
+			return failed
+		}
 	}
-	return admit(ctx, l.store, reference)
+	return nil
 }
 
 // Unlock releases the resource locks in reverse order and then the index lock; it is idempotent.
@@ -212,14 +239,15 @@ func requireIndex(ctx context.Context, st store.Store, key string, expected *ind
 
 func executeTransaction(ctx context.Context, locks *transactionLocks, plans []ResourcePlan, previous *index, pending, completed index, inputs ...loadoutInput) (transactionOutcome, *TargetError) {
 	st := locks.store
-	expected, err := newIndex(pending.bundleID, pending.contextDigest, pending.pending, nil, nil, nil, stateSchemaVersion)
+	expected, err := transactionCompletion(pending)
 	if err != nil {
 		return transactionOutcome{}, stateFailure(st, CodeInvalidState, err.Error())
 	}
 	if !sameRecord(completed, expected) {
 		return transactionOutcome{}, stateFailure(st, CodeInvalidState, "installation index completion disagrees with preparation")
 	}
-	if len(plans) != len(locks.resources) || slices.ContainsFunc(plans, func(plan ResourcePlan) bool { return locks.lockFor(plan.resource) == nil }) {
+	if len(plans)+len(locks.completed) != len(locks.resources) ||
+		slices.ContainsFunc(plans, func(plan ResourcePlan) bool { return locks.lockFor(plan.resource) == nil }) {
 		return transactionOutcome{}, stateFailure(st, CodeConcurrentChange, "resource locks disagree")
 	}
 	for _, plan := range plans {
@@ -229,6 +257,9 @@ func executeTransaction(ctx context.Context, locks *transactionLocks, plans []Re
 	}
 	if slices.ContainsFunc(plans, func(plan ResourcePlan) bool { return len(plan.recoveryPaths) > 0 }) {
 		return transactionOutcome{err: failure(CodeRecoveryNeeded, "preview requires recovery and re-observation", "")}, nil
+	}
+	if err := ctx.Err(); err != nil && pending.activation != nil {
+		return transactionOutcome{}, newTargetError(CodeIOError, err.Error(), "", 0, err)
 	}
 	if failed := writeRecord(ctx, st, locks.indexKey, pending, previous); failed != nil {
 		return transactionOutcome{}, failed
@@ -288,6 +319,18 @@ func executeTransaction(ctx context.Context, locks *transactionLocks, plans []Re
 		failed = writeRecord(ctx, st, locks.indexKey, completed, &pending)
 	}
 	return transactionOutcome{completed: applied, unchanged: unchanged, err: failed}, nil
+}
+
+func transactionCompletion(pending index) (index, error) {
+	a := pending.activation
+	if a != nil && a.phase == LoadoutActivationCleanupPending {
+		return pending.withActivation(a.id, LoadoutActivationConfirmed, nil)
+	}
+	completed, err := completedIndex(pending.bundleID, pending.contextDigest, pending.pending)
+	if err != nil || a == nil {
+		return completed, err
+	}
+	return completed.withActivation(a.id, a.phase, a.retained)
 }
 
 type resourceAttempt struct {
@@ -382,6 +425,9 @@ func prepare(ctx context.Context, st store.Store, plan ResourcePlan, guard *reso
 	prepared, err := newPreparation(reference, plan.receipt.transactionID, directory, stateSchemaVersion)
 	if err != nil {
 		return journal{}, invalidRecord(err, destination)
+	}
+	if failed := storeFailure(ctx.Err()); failed != nil {
+		return journal{}, failed
 	}
 	if failed := writeRecord(ctx, st, preparationKey(reference), prepared, nil); failed != nil {
 		return journal{}, failed

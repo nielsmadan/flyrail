@@ -7,6 +7,9 @@ from flyrail._resource_models import (
     Ancestor,
     Generation,
     Index,
+    IndexRecord,
+    LoadoutIndex,
+    Membership,
     Receipt,
     ResourceRef,
     Revision,
@@ -208,6 +211,18 @@ class ResourcePlan:
 
 
 @dataclass(frozen=True, slots=True)
+class _LoadoutSource:
+    retained: Membership
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadoutConfirmation:
+    bundle_id: str
+    context_digest: str
+    activation_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class LifecyclePreview:
     bundle_id: str
     bundle: Bundle | None
@@ -220,6 +235,10 @@ class LifecyclePreview:
     resources: tuple[ResourcePlan, ...]
     error: TargetError | None = None
     _read_preconditions: tuple[ReadPrecondition, ...] = field(default=(), repr=False)
+    _loadout: _LoadoutSource | _LoadoutConfirmation | None = field(default=None, repr=False)
+    _scope_indexes: tuple[tuple[str, LoadoutIndex], ...] = field(default=(), repr=False)
+    _completed_retirements: tuple[Receipt, ...] = field(default=(), repr=False)
+    _loadout_index: LoadoutIndex | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.bundle is not None and not isinstance(self.bundle, Bundle):
@@ -241,6 +260,10 @@ class LifecyclePreview:
         object.__setattr__(
             self, "_read_preconditions", sequence(self._read_preconditions, ReadPrecondition)
         )
+
+    @property
+    def _index_record(self) -> IndexRecord | None:
+        return self._loadout_index or self.index
 
     @property
     def applicable(self) -> bool:

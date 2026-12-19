@@ -124,6 +124,7 @@ package enum NativeResourcePlanner {
         bundle: FlyrailBundle?, rendered: RenderedBundle, artifacts: [RenderedArtifact],
         acquisition: Acquisition, replaceModified: Bool,
         requirements: [String: [ClaimRequirement]] = [:], stableRequirements: [String: [ClaimRequirement]] = [:],
+        retireClaimIDs: Set<String>? = nil,
         transactionID: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
     ) throws -> ResourcePlan {
         let before = state.revision
@@ -132,12 +133,9 @@ package enum NativeResourcePlanner {
             throw nativeFailure(.invalidState, "receipt resource disagrees", resource.destination)
         }
         let claims = previous?.claims ?? []
-        let own = Dictionary(uniqueKeysWithValues: claims.filter { $0.bundleID == bundleID }.map { ($0.claim, $0) })
-        let wanted = try artifacts.map { try (claim($0), $0) }
-        guard Set(wanted.map(\.0)).count == wanted.count else {
-            throw FlyrailValueError("rendered artifacts duplicate a physical claim")
-        }
-        let desired = Dictionary(uniqueKeysWithValues: wanted)
+        let (wanted, desired) = try desiredClaims(artifacts)
+        let (own, foreign) = partitionClaims(claims, bundleID: bundleID, replacing: Set(desired.keys),
+                                             retire: retireClaimIDs)
         var error: TargetError?
         if desired.keys.contains(where: { desired in
             claims.contains { desired.overlaps($0.claim) && ($0.bundleID != bundleID || desired != $0.claim) }
@@ -155,13 +153,13 @@ package enum NativeResourcePlanner {
                 resource.destination,
             )
         }
-        let foreign = claims.filter { $0.bundleID != bundleID }
         let shared = resource.kind == .document &&
             (Array(own.keys) + Array(desired.keys)).contains { $0.kind == .section || $0.kind == .structured }
         var after = before
         var result = foreign
         var provenance = previous?.provenance ?? DocumentProvenance()
-        if error == nil {
+        let preservesReceipt = retireClaimIDs != nil && own.isEmpty && desired.isEmpty && previous != nil
+        if error == nil, !preservesReceipt {
             if shared {
                 let edit = try sharedEdit(
                     before, destination: resource.destination, own: own, claims: claims,
@@ -207,10 +205,10 @@ package enum NativeResourcePlanner {
             }
         }
         var created = previous?.createdDirectories ?? []
-        if resource.kind == .skillContainer, error == nil {
+        if resource.kind == .skillContainer, error == nil, !preservesReceipt {
             (after, created) = try containerProvenance(before, after: after, previous: previous, claims: result)
         }
-        let receipt = try error == nil ? Receipt(
+        let receipt = try error == nil && !preservesReceipt ? Receipt(
             resource: resource, transactionID: transactionID,
             claims: result.sorted { utf8Less($0.claimID, $1.claimID) },
             provenance: provenance, createdDirectories: created,
@@ -226,6 +224,26 @@ package enum NativeResourcePlanner {
             transactionDirectory: directory, recoveryPaths: state.recoveryPaths,
             requireExisting: required, error: error,
         )
+    }
+
+    private static func desiredClaims(
+        _ artifacts: [RenderedArtifact],
+    ) throws -> ([(Claim, RenderedArtifact)], [Claim: RenderedArtifact]) {
+        let wanted = try artifacts.map { try (claim($0), $0) }
+        guard Set(wanted.map(\.0)).count == wanted.count else {
+            throw FlyrailValueError("rendered artifacts duplicate a physical claim")
+        }
+        return (wanted, Dictionary(uniqueKeysWithValues: wanted))
+    }
+
+    private static func partitionClaims(
+        _ claims: [OwnedClaim], bundleID: String, replacing: Set<Claim>, retire: Set<String>?,
+    ) -> ([Claim: OwnedClaim], [OwnedClaim]) {
+        let selected = claims.filter {
+            $0.bundleID == bundleID && (replacing.contains($0.claim) || retire?.contains($0.claimID) != false)
+        }
+        let own = Dictionary(uniqueKeysWithValues: selected.map { ($0.claim, $0) })
+        return (own, claims.filter { $0.bundleID != bundleID || own[$0.claim] == nil })
     }
 
     package static func replacingTransaction(_ receipt: Receipt, id: String) throws -> Receipt {

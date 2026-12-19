@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { ValueError } from 'flyrail';
 import { canonicalState, type StateRecordType } from '../helpers/conformance.js';
 import { fixture } from '../helpers/fixtures.js';
 import { encodeRecord, relocated } from '../helpers/state-records.js';
@@ -17,6 +18,31 @@ interface StateDocument {
 }
 
 const document = fixture('configurations.json') as StateDocument | undefined;
+const activation = fixture('loadout-activation.json') as
+  | {
+      readonly records: readonly {
+        readonly name: string;
+        readonly decode: 'Index' | 'LoadoutIndex' | null;
+        readonly utf8: string;
+      }[];
+    }
+  | undefined;
+
+describe.skipIf(activation === undefined)('loadout-activation.json state records', () => {
+  const decodable =
+    activation?.records.flatMap(({ name, decode, utf8 }) =>
+      decode === null ? [] : [{ name, decode, utf8 }],
+    ) ?? [];
+  test.each(decodable)('$name retains the exact canonical bytes', ({ decode, utf8 }) => {
+    const input = new TextEncoder().encode(utf8);
+    expect(canonicalState(decode, input)).toEqual(input);
+  });
+  const rejected = activation?.records.filter(({ decode }) => decode === null) ?? [];
+  test.each(rejected)('$name is rejected by the wrapper decoder', ({ utf8 }) => {
+    const input = new TextEncoder().encode(utf8);
+    expect(() => canonicalState('LoadoutIndex', input)).toThrow(ValueError);
+  });
+});
 
 describe.skipIf(document === undefined)('configurations.json state records', () => {
   const groups: readonly (readonly [string, StateRecordType, readonly NamedRecord[]])[] = [

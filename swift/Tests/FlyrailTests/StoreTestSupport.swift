@@ -93,14 +93,15 @@ func transactionRecover(_ target: InstallationTarget, owner: String = "team",
                         seam: NativeTransactionSeam = .none) throws -> InstallationResult
 {
     do {
-        guard let index = try InstallationIndex.read(bundleID: owner, target: target) else {
+        guard let index = try InstallationIndex.readRecord(bundleID: owner, target: target) else {
             return try InstallationResult(status: .unchanged,
                                           observation: InstallationInspection.observe(bundleID: owner, target: target))
         }
         let references = try LifecyclePlanning.references(.empty, index: index, target: target, bundle: nil,
                                                           group: NativeTransactionPlanning.group(.empty))
         let locks = try LifecycleExecution.locks(bundleID: owner, target: target, expected: index,
-                                                 resources: references, timeout: .zero)
+                                                 resources: references, timeout: .zero,
+                                                 metadataOnly: index.activation == nil ? [] : Set(references))
         defer { locks.release() }
         return try LifecycleExecution.recover(bundleID: owner, target: target, locks: locks, seam: seam)
     } catch let crash as NativeSimulatedCrash {

@@ -763,13 +763,17 @@ def _validate_inputs(
 _EMPTY_PROVENANCE = DocumentProvenance()
 
 
+class _InvalidSelectionContent(ValueError):
+    pass
+
+
 def _observe_selections(
     data: bytes | None, ownership: tuple[OwnedSelection, ...]
 ) -> tuple[EditObservation, ...]:
     format = _validate_inputs((), ownership)
-    text, _ = _decode(data)
     snapshots: dict[Claim, SelectionSnapshot | None] = {}
     try:
+        text, _ = _decode(data)
         if data is None:
             snapshots = {item.claim: None for item in ownership}
         elif format is None:
@@ -796,7 +800,9 @@ def _observe_selections(
                 if isinstance(item.claim.selector, Selector):
                     snapshots[item.claim] = _structured_snapshot(backend, item.claim.selector)
     except RecursionError as error:
-        raise ValueError("document nesting is too deep") from error
+        raise _InvalidSelectionContent("document nesting is too deep") from error
+    except ValueError as error:
+        raise _InvalidSelectionContent(str(error)) from error
     return tuple(
         EditObservation(
             item.claim,

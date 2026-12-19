@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -593,6 +594,30 @@ func TestPreviewBindsReceiptsSecurityAncestorsAndIndexState(t *testing.T) {
 	wantCode(t, "ancestor", ApplyPreview(t.Context(), ancestorPreview, LockOptions{LockTimeout: testLockTimeout}).Err, CodeConcurrentChange)
 }
 
+func TestUnchangedDirectPreviewChecksAuthorityFences(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	target := targetOf(t, store.NewMemoryStore())
+	parent := filepath.Join(tempRoot(t), "project")
+	destination := filepath.Join(parent, "AGENTS.md")
+	bundle, rendered := teamBundle(t, "1"), sectionRendered(t, destination, "generated")
+	appliedSync(t, bundle, rendered, target)
+	before := readText(t, destination)
+	preview := previewOf(t, bundle, rendered, target)
+	if !preview.Applicable() {
+		t.Fatalf("unchanged preview: %v", preview.Failure())
+	}
+	other := must(NewInstallationTarget(target.Store(), map[string]string{"fixture": "parent"}, nil))
+	candidate := syncOnce(t, bundle, treeRendered(t, parent, "parent content"), other)
+	wantFailure(t, candidate.Err, CodeConflict, "ancestor or descendant resource conflicts", destination)
+	result := ApplyPreview(ctx, preview, LockOptions{})
+	wantStatus(t, "apply fenced preview", result, StatusFailed)
+	wantFailure(t, result.Err, CodeConflict, "ancestor or descendant resource conflicts", parent)
+	if got := readText(t, destination); got != before {
+		t.Fatalf("fenced document = %q, want %q", got, before)
+	}
+}
+
 func TestRoutingContextIsFrozenButNotPartOfIndexIdentity(t *testing.T) {
 	t.Parallel()
 	st := store.NewMemoryStore()
@@ -984,23 +1009,27 @@ func TestAPreviewIsImmutableAndReportsItsRequest(t *testing.T) {
 
 func TestALockWaitEndsAtTheContextDeadline(t *testing.T) {
 	t.Parallel()
-	root := tempRoot(t)
-	destination := filepath.Join(root, "AGENTS.md")
-	target := stateTarget(t, root)
-	holdLock(t, target.Store(), installationKey("team", target))
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	result := syncWith(ctx, t, teamBundle(t, "1"), sectionRendered(t, destination, "x"), target, SyncOptions{LockTimeout: time.Minute})
-	wantStatus(t, "sync", result, StatusFailed)
-	wantCode(t, "sync", result.Err, CodeBusy)
-	if !errors.Is(result.Err, context.DeadlineExceeded) {
-		t.Errorf("error %v does not wrap the deadline", result.Err)
-	}
-	if elapsed := time.Since(started); elapsed >= time.Minute {
-		t.Errorf("the wait lasted %v", elapsed)
-	}
-	if exists(t, destination) {
-		t.Error("a sync that never locked wrote the destination")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		root := tempRoot(t)
+		destination := filepath.Join(root, "AGENTS.md")
+		target := stateTarget(t, root)
+		holdLock(t, target.Store(), installationKey("team", target))
+		bundle, rendered := teamBundle(t, "1"), sectionRendered(t, destination, "x")
+		const deadline = 100 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		defer cancel()
+		started := time.Now()
+		result := syncWith(ctx, t, bundle, rendered, target, SyncOptions{LockTimeout: time.Minute})
+		wantStatus(t, "sync", result, StatusFailed)
+		wantCode(t, "sync", result.Err, CodeBusy)
+		if !errors.Is(result.Err, context.DeadlineExceeded) {
+			t.Errorf("error %v does not wrap the deadline", result.Err)
+		}
+		if elapsed := time.Since(started); elapsed != deadline {
+			t.Errorf("the wait lasted %v, want %v", elapsed, deadline)
+		}
+		if exists(t, destination) {
+			t.Error("a sync that never locked wrote the destination")
+		}
+	})
 }

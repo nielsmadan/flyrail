@@ -74,14 +74,6 @@ func aliasResult(original TargetResult, item preparedSkill) TargetResult {
 	return original
 }
 
-func copyTargetError(failed *TargetError) *TargetError {
-	if failed == nil {
-		return nil
-	}
-	copied := *failed
-	return &copied
-}
-
 func skillResult(ctx context.Context, b *Bundle, identifier string, item preparedSkill, operation skillOperation, opts SkillOptions) (TargetResult, error) {
 	if item.failed != nil {
 		return TargetResult{

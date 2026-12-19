@@ -10,8 +10,8 @@ use crate::editors::{
 };
 use crate::json::{Json, write_escaped};
 use crate::resource_models::{
-    Ancestor, Count, Generation, Index, Node, OwnedClaim, Preparation, Receipt, ResourceKind,
-    ResourceRef, Revision,
+    Ancestor, Count, Generation, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Node,
+    OwnedClaim, Preparation, Receipt, ResourceKind, ResourceRef, Revision,
 };
 use crate::resource_transaction::Journal;
 use crate::values::{Scalar, Value, ValueError, semantic_record, value_from_record};
@@ -45,8 +45,18 @@ fn python_type_error(error: ValueError) -> ValueError {
 pub fn decode<T: StateCodec>(data: &[u8]) -> Result<T, ValueError> {
     let text = std::str::from_utf8(data).map_err(|_| ValueError::new("invalid state record"))?;
     let raw = Json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
-    let value = T::from_state(&raw).map_err(python_type_error)?;
-    if canonical(&value.to_state()) != canonical(&raw) {
+    decode_record(&raw, data)
+}
+
+fn decode_record<T: StateCodec>(raw: &Json, data: &[u8]) -> Result<T, ValueError> {
+    let value = T::from_state(raw).map_err(python_type_error)?;
+    let state = value.to_state();
+    let matches = if raw.get("type").and_then(Json::as_str) == Some("LoadoutIndex") {
+        encode_state(&state) == data
+    } else {
+        canonical(&state) == canonical(raw)
+    };
+    if !matches {
         return Err(ValueError::new("state record is not canonical"));
     }
     Ok(value)
@@ -63,6 +73,28 @@ pub fn decode_metadata<T: StateCodec>(bytes: &[u8], tag: &str) -> Result<T, Valu
         return Err(ValueError::new("metadata record has the wrong type"));
     }
     decode::<T>(bytes)
+}
+
+pub fn decode_index(bytes: &[u8]) -> Result<IndexRecord, (bool, ValueError)> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| (false, ValueError::new("invalid state record")))?;
+    let raw = Json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))
+        .map_err(|error| (false, error))?;
+    let tag = raw.get("type").and_then(Json::as_str);
+    if tag == Some("LoadoutIndex") {
+        return decode_record(&raw, bytes).map_err(|error| (true, error));
+    }
+    let result = (|| {
+        decoded(&raw).map_err(python_type_error)?;
+        if tag == Some("Index") {
+            return IndexRecord::from_state(&raw).map_err(python_type_error);
+        }
+        if canonical(&canonical_state(&raw).map_err(python_type_error)?) != canonical(&raw) {
+            return Err(ValueError::new("state record is not canonical"));
+        }
+        Err(ValueError::new("record has the wrong type"))
+    })();
+    result.map_err(|error| (false, error))
 }
 
 fn canonical_state(value: &Json) -> Result<Json, ValueError> {
@@ -246,7 +278,7 @@ enum Decoded {
     Semantic(Value),
 }
 
-const RECORD_TAGS: [&str; 21] = [
+const RECORD_TAGS: [&str; 22] = [
     "Claim",
     "DocumentSchema",
     "Key",
@@ -266,6 +298,7 @@ const RECORD_TAGS: [&str; 21] = [
     "Receipt",
     "Generation",
     "Index",
+    "LoadoutIndex",
     "Journal",
     "Preparation",
 ];
@@ -325,6 +358,10 @@ fn decoded_object(value: &Json) -> Result<Decoded, ValueError> {
                     ResourceKind::from_state(value)?;
                     return Ok(Decoded::Enum);
                 }
+                "LoadoutActivationPhase" => {
+                    LoadoutActivationPhase::from_state(value)?;
+                    return Ok(Decoded::Enum);
+                }
                 _ => {}
             }
             if RECORD_TAGS.contains(&tag) {
@@ -340,7 +377,11 @@ fn decoded_object(value: &Json) -> Result<Decoded, ValueError> {
         if let Some(tag) = tag(value, "type")? {
             if matches!(
                 tag,
-                "Ownership" | "DocumentFormat" | "Disposition" | "ResourceKind"
+                "Ownership"
+                    | "DocumentFormat"
+                    | "Disposition"
+                    | "ResourceKind"
+                    | "LoadoutActivationPhase"
             ) {
                 return Err(ValueError::new("invalid state record"));
             }
@@ -429,6 +470,10 @@ fn decoded_record(tag: &str, value: &Json) -> Result<bool, ValueError> {
         }
         "Index" => {
             Index::from_state(value)?;
+            true
+        }
+        "LoadoutIndex" => {
+            LoadoutIndex::from_state(value)?;
             true
         }
         "Journal" => {
@@ -1573,25 +1618,7 @@ impl StateCodec for Generation {
             "Generation",
             vec![
                 ("bundle_digest", Json::Str(self.bundle_digest().to_owned())),
-                (
-                    "membership",
-                    Json::Array(
-                        self.membership()
-                            .iter()
-                            .map(|(reference, identifiers)| {
-                                Json::Array(vec![
-                                    reference.to_state(),
-                                    Json::Array(
-                                        identifiers
-                                            .iter()
-                                            .map(|identifier| Json::Str(identifier.clone()))
-                                            .collect(),
-                                    ),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
+                ("membership", encoded_membership(self.membership())),
                 ("render_digest", Json::Str(self.render_digest().to_owned())),
                 ("version", Json::Str(self.version().to_owned())),
             ],
@@ -1685,6 +1712,90 @@ impl StateCodec for Index {
                 ValueError::new("index schema must be 2"),
             )?,
         )
+    }
+}
+
+fn encoded_membership(membership: &[(ResourceRef, Vec<String>)]) -> Json {
+    Json::Array(
+        membership
+            .iter()
+            .map(|(reference, ids)| {
+                Json::Array(vec![
+                    reference.to_state(),
+                    Json::Array(ids.iter().cloned().map(Json::Str).collect()),
+                ])
+            })
+            .collect(),
+    )
+}
+
+impl StateCodec for LoadoutActivationPhase {
+    fn to_state(&self) -> Json {
+        encoded_enum("LoadoutActivationPhase", self.as_str())
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        Self::from_str(&enum_text(value, "LoadoutActivationPhase")?)
+    }
+}
+
+impl StateCodec for LoadoutIndex {
+    fn to_state(&self) -> Json {
+        object(
+            "LoadoutIndex",
+            vec![
+                ("index", self.index().to_state()),
+                ("activation_id", Json::Str(self.activation_id().to_owned())),
+                ("phase", self.phase().to_state()),
+                ("retained", encoded_membership(self.retained())),
+                ("schema_version", Json::Int(1)),
+            ],
+        )
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        let fields = record_fields(
+            value,
+            "LoadoutIndex",
+            &[
+                "index",
+                "activation_id",
+                "phase",
+                "retained",
+                "schema_version",
+            ],
+        )?;
+        decode_fields(fields)?;
+        Self::new(
+            Index::from_state(field(fields, "index")?)?,
+            text_like(
+                field(fields, "activation_id")?,
+                ValueError::new("invalid hexadecimal identity"),
+            )?,
+            LoadoutActivationPhase::from_state(field(fields, "phase")?)?,
+            sequence(field(fields, "retained")?, generation_member)?,
+            schema_version(
+                field(fields, "schema_version")?,
+                ValueError::new("Loadout index schema must be 1"),
+            )?,
+        )
+    }
+}
+
+impl StateCodec for IndexRecord {
+    fn to_state(&self) -> Json {
+        match self {
+            Self::Source(index) => index.to_state(),
+            Self::Loadout(record) => record.to_state(),
+        }
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        if tag(value, "type")? == Some("LoadoutIndex") {
+            LoadoutIndex::from_state(value).map(Self::Loadout)
+        } else {
+            Index::from_state(value).map(Self::Source)
+        }
     }
 }
 

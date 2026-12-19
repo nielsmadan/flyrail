@@ -5,7 +5,8 @@ use crate::resource_io::{
     require_unchanged_since, resource_ancestors, validate_kind, write_revision,
 };
 use crate::resource_models::{
-    Ancestor, Index, Preparation, Receipt, ResourceKind, ResourceRef, Revision,
+    Ancestor, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Preparation, Receipt,
+    ResourceKind, ResourceRef, Revision,
 };
 use crate::resource_plan::ResourcePlan;
 use crate::security::ensure_private;
@@ -85,7 +86,7 @@ pub fn interop_resource_lock<'a>(
         .map(|guard| InteropResourceLockGuard { _guard: guard })
 }
 
-#[allow(dead_code, clippy::redundant_pub_crate)]
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn lock_resources<'a>(
     store: &'a dyn StateStore,
     references: &[ResourceRef],
@@ -104,8 +105,15 @@ pub(crate) struct TransactionLocks<'a> {
     store: &'a dyn StateStore,
     index_key: String,
     resources: Vec<ResourceLockGuard<'a>>,
+    metadata_only: Vec<ResourceRef>,
     _index: StoreLock<'a>,
     created: Vec<Ancestor>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Admission<'a> {
+    Incremental,
+    Checked(&'a [ResourceRef]),
 }
 
 fn create_parents(path: &Path, created: &mut Vec<Ancestor>) -> Result<(), TargetError> {
@@ -152,6 +160,15 @@ fn create_store_parents(
     Ok(())
 }
 
+fn admit_resource(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+    created: &mut Vec<Ancestor>,
+) -> Result<(), TargetError> {
+    create_parents(reference.destination(), created)?;
+    crate::resource_io::admit(store, reference)
+}
+
 impl<'a> TransactionLocks<'a> {
     #[allow(dead_code)]
     pub(crate) fn acquire(
@@ -160,33 +177,63 @@ impl<'a> TransactionLocks<'a> {
         references: &[ResourceRef],
         timeout: Duration,
     ) -> Result<Self, TargetError> {
-        Self::acquire_after_index_validation(store, index_key, references, timeout, || Ok(()))
+        Self::acquire_checked(
+            store,
+            index_key,
+            references,
+            Admission::Incremental,
+            timeout,
+            || Ok(()),
+            || Ok(()),
+        )
     }
 
-    pub(crate) fn acquire_after_index_validation(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn acquire_checked(
         store: &'a dyn StateStore,
         index_key: &str,
         references: &[ResourceRef],
+        admission: Admission<'_>,
         timeout: Duration,
-        validate: impl FnOnce() -> Result<(), TargetError>,
+        validate_index: impl FnOnce() -> Result<(), TargetError>,
+        validate_resources: impl FnOnce() -> Result<(), TargetError>,
     ) -> Result<Self, TargetError> {
         let mut created = Vec::new();
         create_store_parents(store, &mut created)?;
         let index = store_lock(store, index_key, timeout)?;
-        validate()?;
+        validate_index()?;
         let mut ordered = references.to_vec();
         crate::resource_plan::destination_order(&mut ordered);
+        let incremental = matches!(admission, Admission::Incremental);
         let mut resources = Vec::with_capacity(ordered.len());
         for reference in &ordered {
-            validate_kind(reference)?;
+            if incremental {
+                validate_kind(reference)?;
+            }
             resources.push(ResourceLockGuard::acquire(store, reference, timeout)?);
-            create_parents(reference.destination(), &mut created)?;
-            crate::resource_io::admit(store, reference)?;
+            if incremental {
+                admit_resource(store, reference, &mut created)?;
+            }
         }
+        validate_resources()?;
+        let metadata_only = match admission {
+            Admission::Incremental => Vec::new(),
+            Admission::Checked(metadata_only) => {
+                for reference in ordered
+                    .iter()
+                    .filter(|reference| !metadata_only.contains(reference))
+                {
+                    validate_kind(reference)?;
+                    admit_resource(store, reference, &mut created)?;
+                }
+                metadata_only.to_vec()
+            }
+        };
         Ok(Self {
             store,
             index_key: index_key.to_owned(),
             resources,
+            metadata_only,
             _index: index,
             created,
         })
@@ -207,6 +254,43 @@ impl<'a> TransactionLocks<'a> {
             self.store.location().map(Path::to_path_buf),
             None,
         )
+    }
+}
+
+pub fn index_completion(pending: &IndexRecord) -> Result<IndexRecord, ValueError> {
+    let index = pending.index();
+    let complete_source = || {
+        Index::new(
+            index.bundle_id().to_owned(),
+            index.context_digest().to_owned(),
+            index.pending().cloned(),
+            None,
+            None,
+            Vec::new(),
+            2,
+        )
+    };
+    match pending.loadout() {
+        None => complete_source().map(IndexRecord::Source),
+        Some(record) => {
+            let (index, phase, retained) = match record.phase() {
+                LoadoutActivationPhase::Pending => (
+                    complete_source()?,
+                    record.phase(),
+                    record.retained().to_vec(),
+                ),
+                LoadoutActivationPhase::CleanupPending => {
+                    (index.clone(), LoadoutActivationPhase::Confirmed, Vec::new())
+                }
+                _ => {
+                    return Err(ValueError::new(
+                        "installation index completion disagrees with preparation",
+                    ));
+                }
+            };
+            LoadoutIndex::new(index, record.activation_id().to_owned(), phase, retained, 1)
+                .map(IndexRecord::Loadout)
+        }
     }
 }
 
@@ -246,34 +330,27 @@ impl TransactionOutcome {
 pub(crate) fn execute_transaction(
     locks: &TransactionLocks<'_>,
     plans: &[ResourcePlan],
-    previous: Option<&Index>,
-    pending: &Index,
-    completed: &Index,
+    previous: Option<&IndexRecord>,
+    pending: &IndexRecord,
+    completed: &IndexRecord,
     read_preconditions: &[crate::loadout::ReadPrecondition],
 ) -> Result<TransactionOutcome, TargetError> {
     let store = locks.store;
-    let expected_completion = Index::new(
-        pending.bundle_id().to_owned(),
-        pending.context_digest().to_owned(),
-        pending.pending().cloned(),
-        None,
-        None,
-        Vec::new(),
-        2,
-    )
-    .map_err(|error| locks.failure(ErrorCode::InvalidState, error.message()))?;
+    let expected_completion = index_completion(pending)
+        .map_err(|error| locks.failure(ErrorCode::InvalidState, error.message()))?;
     if completed != &expected_completion {
         return Err(locks.failure(
             ErrorCode::InvalidState,
             "installation index completion disagrees with preparation",
         ));
     }
-    if plans.len() != locks.resources().len()
+    if plans.len() + locks.metadata_only.len() != locks.resources().len()
         || plans.iter().any(|plan| {
-            !locks
-                .resources()
-                .iter()
-                .any(|guard| guard.reference() == plan.resource())
+            locks.metadata_only.contains(plan.resource())
+                || !locks
+                    .resources()
+                    .iter()
+                    .any(|guard| guard.reference() == plan.resource())
         })
     {
         return Err(locks.failure(ErrorCode::ConcurrentChange, "resource locks disagree"));
@@ -300,7 +377,9 @@ pub(crate) fn execute_transaction(
         });
     }
     crate::cancellation::mark_committed();
-    write_record(store, &locks.index_key, pending, previous)?;
+    if Some(pending) != previous {
+        write_record(store, &locks.index_key, pending, previous)?;
+    }
     let mut applied = Vec::new();
     let mut unchanged = Vec::new();
     let mut changed = std::collections::BTreeMap::new();
@@ -741,6 +820,11 @@ enum InteropTestSeam {
     Fault {
         boundary: String,
     },
+    CasFault {
+        prefix: String,
+        suffix: String,
+        remaining: usize,
+    },
 }
 
 #[cfg(feature = "interop-test-seams")]
@@ -779,6 +863,47 @@ pub fn set_interop_test_fault(boundary: String) -> Result<(), String> {
     *seam = Some(InteropTestSeam::Fault { boundary });
     drop(seam);
     Ok(())
+}
+
+#[cfg(feature = "interop-test-seams")]
+#[doc(hidden)]
+pub fn set_interop_test_cas_fault(
+    prefix: String,
+    suffix: String,
+    successful_calls: usize,
+) -> Result<(), String> {
+    let mut seam = interop_test_seam()
+        .lock()
+        .map_err(|_| String::from("interop test seam lock is poisoned"))?;
+    *seam = Some(InteropTestSeam::CasFault {
+        prefix,
+        suffix,
+        remaining: successful_calls,
+    });
+    drop(seam);
+    Ok(())
+}
+
+#[cfg(feature = "interop-test-seams")]
+pub fn interop_test_allows_write(key: &str) -> bool {
+    let Ok(mut seam) = interop_test_seam().lock() else {
+        return false;
+    };
+    if let Some(InteropTestSeam::CasFault {
+        prefix,
+        suffix,
+        remaining,
+    }) = seam.as_mut()
+        && key.starts_with(prefix.as_str())
+        && key.ends_with(suffix.as_str())
+    {
+        if *remaining == 0 {
+            *seam = None;
+            return false;
+        }
+        *remaining -= 1;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -832,17 +957,21 @@ fn inject(boundary: &'static str) -> Result<(), TargetError> {
     }
     #[cfg(feature = "interop-test-seams")]
     {
-        let selected = interop_test_seam()
-            .lock()
-            .map_err(|_| {
-                TargetError::new(
-                    ErrorCode::IoError,
-                    "interop test seam lock is poisoned",
-                    None,
-                    Some(libc::EIO),
-                )
-            })?
-            .clone();
+        let mut seam = interop_test_seam().lock().map_err(|_| {
+            TargetError::new(
+                ErrorCode::IoError,
+                "interop test seam lock is poisoned",
+                None,
+                Some(libc::EIO),
+            )
+        })?;
+        let selected = if matches!(&*seam, Some(InteropTestSeam::Barrier { boundary: selected, .. }) if selected == boundary)
+        {
+            seam.take()
+        } else {
+            seam.clone()
+        };
+        drop(seam);
         match selected {
             Some(InteropTestSeam::Fault { boundary: selected }) if selected == boundary => {
                 return Err(TargetError::new(
@@ -2197,8 +2326,15 @@ mod tests {
         .expect("pending");
         let completed = crate::resource_plan::completed_index("team", &"a".repeat(64), None)
             .expect("completed");
-        let outcome = execute_transaction(&locks, &[plan], None, &pending, &completed, &[])
-            .expect("transaction");
+        let outcome = execute_transaction(
+            &locks,
+            &[plan],
+            None,
+            &IndexRecord::Source(pending),
+            &IndexRecord::Source(completed.clone()),
+            &[],
+        )
+        .expect("transaction");
         assert_eq!(outcome.completed(), std::slice::from_ref(&reference));
         assert_eq!(outcome.unchanged(), [] as [ResourceRef; 0]);
         assert!(outcome.error().is_none());
@@ -2244,8 +2380,15 @@ mod tests {
         let completed = crate::resource_plan::completed_index("team", &"a".repeat(64), None)
             .expect("completed");
         set_fault(Some("index-completion"));
-        let outcome = execute_transaction(&locks, &[plan], None, &pending, &completed, &[])
-            .expect("partial transaction outcome");
+        let outcome = execute_transaction(
+            &locks,
+            &[plan],
+            None,
+            &IndexRecord::Source(pending.clone()),
+            &IndexRecord::Source(completed),
+            &[],
+        )
+        .expect("partial transaction outcome");
         set_fault(None);
         assert_eq!(outcome.completed(), std::slice::from_ref(&reference));
         assert!(outcome.error().is_some());
@@ -2293,8 +2436,15 @@ mod tests {
             .expect("completed");
 
         set_fault(Some("cleanup"));
-        let outcome = execute_transaction(&locks, &[plan], None, &pending, &completed, &[])
-            .expect("transaction outcome");
+        let outcome = execute_transaction(
+            &locks,
+            &[plan],
+            None,
+            &IndexRecord::Source(pending),
+            &IndexRecord::Source(completed),
+            &[],
+        )
+        .expect("transaction outcome");
         set_fault(None);
 
         assert_eq!(outcome.completed(), std::slice::from_ref(&reference));
@@ -2342,8 +2492,15 @@ mod tests {
             .expect("completed");
 
         set_fault(Some("receipt-reread"));
-        let outcome = execute_transaction(&locks, &[plan], None, &pending, &completed, &[])
-            .expect("transaction outcome");
+        let outcome = execute_transaction(
+            &locks,
+            &[plan],
+            None,
+            &IndexRecord::Source(pending),
+            &IndexRecord::Source(completed),
+            &[],
+        )
+        .expect("transaction outcome");
         set_fault(None);
 
         assert_eq!(outcome.completed(), std::slice::from_ref(&reference));
@@ -2404,8 +2561,15 @@ mod tests {
                 .expect("completed");
 
             set_fault_after(seam, 1);
-            let outcome = execute_transaction(&locks, &plans, None, &pending, &completed, &[])
-                .expect("transaction outcome");
+            let outcome = execute_transaction(
+                &locks,
+                &plans,
+                None,
+                &IndexRecord::Source(pending.clone()),
+                &IndexRecord::Source(completed.clone()),
+                &[],
+            )
+            .expect("transaction outcome");
             set_fault(None);
 
             assert_eq!(outcome.completed(), std::slice::from_ref(&first), "{seam}");

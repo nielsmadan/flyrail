@@ -40,6 +40,11 @@ as an `error` (typed-nil); every type that carries one also has `Failure() error
 which is a nil interface when there is no failure; `Error()` and `Unwrap()` on a nil `*TargetError`
 return `""` and nil.
 
+`TargetError` snapshots copy Flyrail, store, and standard filesystem diagnostics
+through `fmt.Errorf` `%w` wrappers and `errors.Join`. `errors.As` still finds
+typed causes. `errors.Is` matches the original standard-wrapper sentinel and
+the sentinels in its chain.
+
 **Context.** Every call that touches the filesystem or a store takes
 `ctx context.Context` first, except the read-only `DiscoverLoadout`.
 The context carries cancellation (and a deadline
@@ -536,7 +541,8 @@ type DiscoveryOptions struct {
 ### Global Loadout
 
 See [source and harness selection](lifecycle.md#global-loadout-source-lifecycle)
-and the [Go declarations](../flyrail/loadout.go) for the full API.
+and the Go declarations for [source lifecycle](../flyrail/loadout.go) and
+[activation](../flyrail/loadout_activation.go) for the full API.
 
 | Rust | Go | Notes |
 | --- | --- | --- |
@@ -547,6 +553,11 @@ and the [Go declarations](../flyrail/loadout.go) for the full API.
 | `LoadoutLocation::new`, `LoadoutLocation::installation` | `NewLoadoutLocation`, `location.Installation(st)` | Reconstruct the lifecycle target from its saved root, profile, source name and source path in the same state store. |
 | `preview_loadout`, `preview_loadout_removal` | `PreviewLoadout`, `PreviewLoadoutRemoval` | `LoadoutOptions` takes `Platform`, `HookRuntime`, `ExecutionRoot` and `ReplaceModified`. `LoadoutPreview` exposes the location, underlying lifecycle preview, per-slice `LoadoutImpact`, applicability, scope notice and optional diagnostic. |
 | `apply_loadout`, `inspect_loadout`, `recover_loadout` | `ApplyLoadout`, `InspectLoadout`, `RecoverLoadout` | Apply and recovery use `LockOptions` and report a `LoadoutResult` with `Location`, `Lifecycle`, and `SyncRequired()`. Inspection takes the saved location and returns an `InstallationObservation`. |
+| `LoadoutActivationPhase` | `LoadoutActivationUntracked`, `LoadoutActivationPending`, `LoadoutActivationCleanupPending`, `LoadoutActivationConfirmed` | `ParseLoadoutActivationPhase` parses the wire spelling. |
+| `LoadoutActivationToken` | `NewLoadoutActivationToken(bundleID, contextDigest, activationID)` | The immutable token exposes its three fields through methods with the same names. |
+| `inspect_loadout_activation`, `LoadoutActivationObservation` | `InspectLoadoutActivation(ctx, bundleID, location, st)`, `LoadoutActivationObservation` | `Phase`, optional `Token`, `RetainedAssets`, and optional `Err`. `Failure()` returns the diagnostic as an error. |
+| `preview_loadout_confirmation`, `LoadoutConfirmationPreview` | `PreviewLoadoutConfirmation(ctx, token, location, st)`, `*LoadoutConfirmationPreview` | Exposes `Location()`, `Token()`, `Lifecycle()`, and `Applicable()`. |
+| `apply_loadout_confirmation`, `LoadoutConfirmationResult` | `ApplyLoadoutConfirmation(ctx, plan, opts)`, `LoadoutConfirmationResult` | Returns `Location`, `Lifecycle`, and `Activation` from the same locked state. |
 
 ### State stores
 
@@ -605,6 +616,10 @@ func NewMemoryStore() *MemoryStore
 | `DirectoryStore::new` | `store.NewDirectoryStore(ctx, path)` | `Location()` is `path` made absolute (Rust `std::path::absolute`); `StagingDirectory()` is `<path>/staging`. Values over 4 GiB are refused by `Write` and `Read` (and by `MemoryStore.Write`) with `[Errno 27] File too large`; the limit is twice the journal of a resource at the 256 MiB resource limit, so no transaction within the resource limits reaches it. A zero-value `DirectoryStore` passed to a lifecycle or skills call is a `*ValueError` (`directory state store must come from NewDirectoryStore`). Divergence: Rust records a staging directory that is not valid UTF-8 lossily and the store stays incomplete; Go's mutating calls refuse it before any write with Python's `CodeInvalidState` message (`'utf-8' codec can't encode character '\udcfd' in position N: surrogates not allowed`). |
 | `MemoryStore::new` | `store.NewMemoryStore()` | The zero `MemoryStore` is also an empty, ready store (Rust `Default`); it must not be copied after first use. |
 | `testing::check_store(open)` | `func Run(t *testing.T, open func(t *testing.T) store.Store)` in `storetest` | Rust's checks plus: empty value, absent versus empty, caller mutation of passed and returned slices, double `Unlock`, zero-timeout busy, context cancellation. Same preconditions: nothing under `conformance/`. |
+
+Flyrail keeps custom error wrappers and their descendants by reference. Custom
+stores may reuse immutable sentinels. Other errors should be fresh values and
+treated as immutable after return.
 
 ## Unexported in Go
 

@@ -120,4 +120,32 @@ Use `result.lifecycle().status()` for the source operation and
 `result.sync_required()` to tell the user to run `loadout sync` when required.
 For uninstall, reopen the same store, pass the saved bundle ID and location to
 `preview_loadout_removal`, let the user review it, and call `apply_loadout`.
+
+Capture the activation token for the applied source update or removal before
+the host starts `sync_and_verify_consumers`. The callback fences in-flight sync
+writers, captured old renders, and future launches that could use superseded
+assets. It updates every affected generated configuration across profiles and
+projects and drains all running consumers of the old assets. It returns true
+once all configurations and consumers are clear. Keep the assets when coverage
+is uncertain. If a source change stales the token, capture the new token and
+repeat the host work.
+
+```rust
+use flyrail::{
+    apply_loadout_confirmation, inspect_loadout_activation, preview_loadout_confirmation,
+};
+use std::{sync::Arc, time::Duration};
+
+let activation = inspect_loadout_activation(bundle_id, location, Arc::clone(&store))?;
+if let Some(token) = activation.token() {
+    if sync_and_verify_consumers()? {
+        let plan = preview_loadout_confirmation(token, location, Arc::clone(&store))?;
+        if plan.applicable() {
+            let result = apply_loadout_confirmation(&plan, Duration::from_secs(2));
+            show_confirmation(result.lifecycle(), result.activation());
+        }
+    }
+}
+```
+
 See the [Loadout lifecycle](lifecycle.md#global-loadout-sources).

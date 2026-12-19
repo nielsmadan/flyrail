@@ -80,7 +80,7 @@ type TargetError struct {
 }
 
 func newTargetError(code ErrorCode, message, path string, errno syscall.Errno, cause error) *TargetError {
-	return &TargetError{Code: code, Message: message, Path: path, Errno: errno, cause: cause}
+	return &TargetError{Code: code, Message: message, Path: path, Errno: errno, cause: copyErrorCause(cause)}
 }
 
 // Error returns the message.

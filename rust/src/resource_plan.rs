@@ -5,7 +5,7 @@ use crate::editors::{
     Acquisition, Disposition, DocumentEdit, DocumentProvenance, DocumentRequest, EditStatus,
     OwnedSelection, content_claim, observe_selections,
 };
-use crate::observation::failure;
+use crate::observation::{failure, io_failure};
 use crate::observations::{ErrorCode, TargetError};
 use crate::rendered::{RenderedArtifact, RenderedBundle};
 use crate::resource_io::{observe, resource_ancestors};
@@ -16,11 +16,9 @@ use crate::resource_models::{
 use crate::state::{choose_transaction_directory, read_record, resource_key};
 use crate::stores::StateStore;
 use crate::values::ValueError;
-use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type Requirements = Vec<(PathBuf, String)>;
 type RequirementsByArtifact = HashMap<String, Requirements>;
@@ -629,20 +627,72 @@ pub(crate) fn container_provenance(
     Ok((Revision::new(final_nodes)?, retained))
 }
 
-fn transaction_id() -> String {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let mut hasher = Sha256::new();
-    hasher.update(time.to_be_bytes());
-    hasher.update(std::process::id().to_be_bytes());
-    hasher.update(sequence.to_be_bytes());
-    crate::authority::sha256_hex(&hasher.finalize())
-        .chars()
-        .take(32)
-        .collect()
+pub fn transaction_id() -> io::Result<String> {
+    let mut random = [0; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    Ok(crate::authority::sha256_hex(&random))
+}
+
+pub struct ResourceSnapshot {
+    pub(crate) revision: Revision,
+    pub(crate) receipt: Option<Receipt>,
+    pub(crate) recovery_paths: Vec<PathBuf>,
+}
+
+impl ResourceSnapshot {
+    pub(crate) fn read(
+        store: &dyn StateStore,
+        reference: &ResourceRef,
+    ) -> Result<Self, TargetError> {
+        Ok(Self {
+            recovery_paths: crate::resource_transaction::pending_recovery(store, reference)?,
+            receipt: stored_receipt(store, reference)?,
+            revision: observe(reference.destination())?,
+        })
+    }
+}
+
+pub fn preserve_resource(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+    revision: Revision,
+    receipt: Receipt,
+    recovery_paths: Vec<PathBuf>,
+) -> Result<ResourcePlan, TargetError> {
+    let destination = reference.destination();
+    let directory = choose_transaction_directory(store, destination, receipt.transaction_id())?;
+    let ancestors = resource_ancestors(destination, &[&directory.join("staging")])?;
+    ResourcePlan::new(
+        reference.clone(),
+        revision.clone(),
+        revision,
+        Some(receipt.clone()),
+        receipt,
+        ancestors,
+        directory,
+        recovery_paths,
+        false,
+        None,
+    )
+    .map_err(|error| invalid(error, destination))
+}
+
+#[derive(Clone, Copy)]
+pub enum ClaimChanges<'a> {
+    Direct,
+    Exact(&'a [String]),
+}
+
+impl ClaimChanges<'_> {
+    fn includes(&self, claim: &OwnedClaim, desired: &[(Claim, &RenderedArtifact)]) -> bool {
+        match self {
+            Self::Direct => true,
+            Self::Exact(ids) => {
+                desired.iter().any(|(wanted, _)| wanted == claim.claim())
+                    || ids.iter().any(|id| id == claim.claim_id())
+            }
+        }
+    }
 }
 
 #[allow(
@@ -663,10 +713,14 @@ pub(crate) fn plan_resource(
     replace_modified: bool,
     requirements: &RequirementsByArtifact,
     stable_requirements: &RequirementsByArtifact,
+    snapshot: ResourceSnapshot,
+    changes: ClaimChanges<'_>,
 ) -> Result<ResourcePlan, TargetError> {
-    let recovery_paths = crate::resource_transaction::pending_recovery(store, reference)?;
-    let previous = stored_receipt(store, reference)?;
-    let before = observe(reference.destination())?;
+    let ResourceSnapshot {
+        revision: before,
+        receipt: previous,
+        recovery_paths,
+    } = snapshot;
     let claims = previous
         .as_ref()
         .map_or_else(Vec::new, |receipt| receipt.claims().to_vec());
@@ -677,11 +731,6 @@ pub(crate) fn plan_resource(
         });
     let mut after = before.clone();
     let mut error = None;
-    let own = claims
-        .iter()
-        .filter(|owned| owned.bundle_id() == identifier)
-        .map(|owned| (owned.claim().clone(), owned))
-        .collect::<HashMap<_, _>>();
     let desired = artifacts
         .iter()
         .map(|artifact| artifact_claim(artifact).map(|claim| (claim, artifact)))
@@ -700,6 +749,13 @@ pub(crate) fn plan_resource(
             reference.destination(),
         ));
     }
+    let participates =
+        |owned: &OwnedClaim| owned.bundle_id() == identifier && changes.includes(owned, &desired);
+    let own = claims
+        .iter()
+        .filter(|owned| participates(owned))
+        .map(|owned| (owned.claim().clone(), owned))
+        .collect::<HashMap<_, _>>();
     for (claim, _) in &desired {
         if claims.iter().any(|existing| {
             claim.overlaps(existing.claim())
@@ -734,7 +790,7 @@ pub(crate) fn plan_resource(
     }
     let mut result = claims
         .iter()
-        .filter(|owned| owned.bundle_id() != identifier)
+        .filter(|owned| !participates(owned))
         .cloned()
         .collect::<Vec<_>>();
     let active_schemas = result
@@ -1023,16 +1079,19 @@ pub(crate) fn plan_resource(
     let mut created_directories = previous
         .as_ref()
         .map_or_else(Vec::new, |receipt| receipt.created_directories().to_vec());
-    if reference.kind() == ResourceKind::SkillContainer && error.is_none() {
+    let edit_claims =
+        matches!(changes, ClaimChanges::Direct) || !own.is_empty() || !desired.is_empty();
+    if reference.kind() == ResourceKind::SkillContainer && error.is_none() && edit_claims {
         (after, created_directories) =
             container_provenance(&before, &after, previous.as_ref(), &result)
                 .map_err(|value| invalid(value, reference.destination()))?;
     }
     result.sort_by(|left, right| left.claim_id().cmp(right.claim_id()));
-    let mut receipt = if error.is_none() {
+    let id = transaction_id().map_err(|error| io_failure(&error, reference.destination()))?;
+    let mut receipt = if error.is_none() && edit_claims {
         Receipt::new(
             reference.clone(),
-            transaction_id(),
+            id,
             result,
             provenance,
             created_directories,
@@ -1043,7 +1102,7 @@ pub(crate) fn plan_resource(
         previous.clone().unwrap_or(
             Receipt::new(
                 reference.clone(),
-                transaction_id(),
+                id,
                 Vec::new(),
                 DocumentProvenance::default(),
                 Vec::new(),
@@ -1251,6 +1310,8 @@ mod tests {
             false,
             &HashMap::new(),
             &HashMap::new(),
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect_err("dependency maps are required");
         assert_eq!(
@@ -1268,6 +1329,8 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect("plan");
         assert!(plan.error().is_none());
@@ -1296,6 +1359,8 @@ mod tests {
             false,
             &HashMap::new(),
             &HashMap::new(),
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect("removal");
         assert!(is_source_free_removal(
@@ -1340,6 +1405,8 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect("plan");
         assert!(first.error().is_none());
@@ -1363,6 +1430,8 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect("modified plan");
         assert_eq!(
@@ -1447,6 +1516,8 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
+            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ClaimChanges::Direct,
         )
         .expect("plan");
         assert!(

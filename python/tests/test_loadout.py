@@ -1,6 +1,8 @@
 import hashlib
 import json
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +51,7 @@ from flyrail import (
     preview_loadout_removal,
     recover_loadout,
 )
+from flyrail._state import resource_key
 
 FIXTURES = Path(__file__).resolve().parents[1] / "spec/fixtures"
 if not FIXTURES.is_dir():
@@ -864,12 +867,13 @@ def test_unprofiled_legacy_instruction_requires_shared_scope(tmp_path: Path) -> 
 
 
 @pytest.mark.integration
-def test_loadout_pending_profile_cannot_remove_another_profiles_claim(tmp_path: Path) -> None:
+def test_removing_pending_profile_preserves_another_profiles_claim(tmp_path: Path) -> None:
     home, source, registration = setup_files(tmp_path, SOURCE + "[claude]")
     (source / "team.toml").write_text("extends = 'default'\n")
 
     class ProfileSwitchingStore(DirectoryStore):
         switched = False
+        publish_on_lock: LoadoutPreview | None = None
 
         def write(self, key: str, value: bytes, *, expected: bytes | None) -> bool:
             changed = super().write(key, value, expected=expected)
@@ -878,19 +882,38 @@ def test_loadout_pending_profile_cannot_remove_another_profiles_claim(tmp_path: 
                 registration.write_text(registration.read_text().replace("'default'", "'team'"))
             return changed
 
+        @contextmanager
+        def lock(self, name: str, timeout: float) -> Iterator[None]:
+            if name.startswith("index/") and self.publish_on_lock is not None:
+                plan, self.publish_on_lock = self.publish_on_lock, None
+                assert apply_loadout(plan).lifecycle.status is OperationStatus.APPLIED
+            with super().lock(name, timeout):
+                yield
+
     store = ProfileSwitchingStore(tmp_path / "state")
     bundle = mcp_command("review")
     first = preview_loadout(bundle, choose(home, Agent.CLAUDE), store, platform=Platform.LINUX)
     interrupted = apply_loadout(first).lifecycle
     assert interrupted.error and interrupted.error.code is ErrorCode.CONCURRENT_CHANGE
     assert interrupted.observation.pending
+    stale_removal = preview_loadout_removal(bundle.id, first.location, store)
+    assert stale_removal.applicable
     second = preview_loadout(bundle, choose(home, Agent.CLAUDE), store, platform=Platform.LINUX)
-    assert apply_loadout(second).lifecycle.status is OperationStatus.APPLIED
+    store.publish_on_lock = second
+    stale = apply_loadout(stale_removal).lifecycle
+    assert stale.error and stale.error.code is ErrorCode.CONCURRENT_CHANGE
+    assert stale.error.message == "preview Loadout ownership changed"
+    mcp = source / "mcp.toml"
+    receipt_key = resource_key(mcp, "receipt")
+    payload, receipt = mcp.read_bytes(), store.read(receipt_key)
+    assert receipt is not None
     old_removal = preview_loadout_removal(bundle.id, first.location, store)
-    assert old_removal.diagnostic and old_removal.diagnostic.code == "source-ownership"
-    assert apply_loadout(old_removal).lifecycle.status is OperationStatus.FAILED
+    assert old_removal.applicable
+    removed = apply_loadout(old_removal).lifecycle
+    assert removed.status is OperationStatus.APPLIED and not removed.observation.pending
+    assert (mcp.read_bytes(), store.read(receipt_key)) == (payload, receipt)
     assert inspect_loadout(bundle.id, second.location, store).is_current
-    assert tomllib.loads((source / "mcp.toml").read_text())["review"]["command"] == "review"
+    assert tomllib.loads(mcp.read_text())["review"]["command"] == "review"
 
 
 @pytest.mark.integration

@@ -1,5 +1,5 @@
 import type { Agent, Platform } from './enums.js';
-import { FlyrailError, ValueError } from './errors.js';
+import { FlyrailError, type TargetError, ValueError } from './errors.js';
 import { adoptInstallationTarget, type InstallationTarget } from './installation.js';
 import { lockTimeout, runMutation, runReadOnly } from './internal/abort.js';
 import type { CallOptions, LockOptions } from './options.js';
@@ -7,7 +7,12 @@ import { awaitNative, callNative } from './internal/call.js';
 import { bundleHandle, runtimeHandle } from './internal/guards.js';
 import { attachHandle, requireHandle } from './internal/handles.js';
 import { fromPairObjects, toPairObjects } from './internal/maps.js';
-import { buildModel, modelHandle, type LoadoutLocationWire } from './internal/models.js';
+import {
+  buildModel,
+  modelHandle,
+  type LoadoutActivationObservationWire,
+  type LoadoutLocationWire,
+} from './internal/models.js';
 import { optionalAbsolute, requireAbsolute } from './internal/paths.js';
 import { requireBundleId, requireText } from './internal/text.js';
 import type { Bundle } from './bundle.js';
@@ -24,13 +29,14 @@ import type {
   JsLoadoutDiagnostic,
   JsLoadoutSetup,
   JsLoadoutSource,
+  NativeLoadoutConfirmationPreview,
   NativeLoadoutDestination,
   NativeLoadoutPreview,
   NativeLoadoutSetup,
 } from './native/binding.js';
 import { native } from './native/loader.js';
 import { storeHandle, type StateStore } from './stores.js';
-import { frozenCopy } from './internal/results.js';
+import { frozenCopy, targetErrorFromWire } from './internal/results.js';
 
 export class LoadoutDiagnostic extends FlyrailError {
   override name = 'LoadoutDiagnostic';
@@ -77,6 +83,27 @@ export interface LoadoutResult {
   readonly location: LoadoutLocation;
   readonly lifecycle: InstallationResult;
   readonly syncRequired: boolean;
+}
+
+export type LoadoutActivationPhase = 'untracked' | 'pending' | 'cleanup-pending' | 'confirmed';
+
+export interface LoadoutActivationToken {
+  readonly bundleId: string;
+  readonly contextDigest: string;
+  readonly activationId: string;
+}
+
+export interface LoadoutActivationObservation {
+  readonly phase: LoadoutActivationPhase;
+  readonly token: LoadoutActivationToken | null;
+  readonly retainedAssets: readonly string[];
+  readonly error: TargetError | null;
+}
+
+export interface LoadoutConfirmationResult {
+  readonly location: LoadoutLocation;
+  readonly lifecycle: InstallationResult;
+  readonly activation: LoadoutActivationObservation;
 }
 
 export interface LoadoutOptions extends CallOptions {
@@ -463,6 +490,139 @@ export function recoverLoadout(
       location,
       lifecycle: installationResultFromWire(wire.lifecycle, location.installation(store)),
       syncRequired: wire.syncRequired,
+    });
+  });
+}
+
+const activationFromWire = (
+  wire: LoadoutActivationObservationWire,
+): LoadoutActivationObservation => {
+  const error = targetErrorFromWire(wire.error ?? null);
+  return Object.freeze({
+    phase: wire.phase,
+    token: wire.token == null ? null : Object.freeze({ ...wire.token }),
+    retainedAssets: frozenCopy(wire.retainedAssets),
+    error: error === null ? null : Object.freeze(error),
+  });
+};
+
+export function inspectLoadoutActivation(
+  id: string,
+  location: LoadoutLocation,
+  store: StateStore,
+  options?: CallOptions,
+): Promise<LoadoutActivationObservation> {
+  return runReadOnly(options?.signal, async () =>
+    activationFromWire(
+      await awaitNative(
+        native.loadoutInspectActivation(
+          requireBundleId(id),
+          locationHandle(location),
+          storeHandle(store),
+        ),
+      ),
+    ),
+  );
+}
+
+function activationToken(input: unknown): LoadoutActivationToken {
+  if (
+    typeof input !== 'object' ||
+    input === null ||
+    !['bundleId', 'contextDigest', 'activationId'].every((key) => Object.hasOwn(input, key))
+  ) {
+    throw new ValueError('token must have bundleId, contextDigest and activationId fields');
+  }
+  const fields = input as LoadoutActivationToken;
+  const bundleId = requireBundleId(fields.bundleId);
+  const contextDigest = requireText(fields.contextDigest, 'context digest');
+  const activationId = requireText(fields.activationId, 'activation id');
+  return Object.freeze({ bundleId, contextDigest, activationId });
+}
+
+function freezeLifecycleDiagnostics(value: {
+  readonly error: TargetError | null;
+  readonly resources: readonly { readonly error: TargetError | null }[];
+}): void {
+  Object.freeze(value.error);
+  for (const resource of value.resources) {
+    Object.freeze(resource.error);
+  }
+}
+
+interface ConfirmationParts {
+  readonly handle: NativeLoadoutConfirmationPreview;
+  readonly location: LoadoutLocation;
+  readonly token: LoadoutActivationToken;
+  readonly store: StateStore;
+}
+
+let createConfirmationPreview: (parts: ConfirmationParts) => LoadoutConfirmationPreview;
+
+export class LoadoutConfirmationPreview {
+  readonly location: LoadoutLocation;
+  readonly token: LoadoutActivationToken;
+  readonly lifecycle: LifecyclePreview;
+
+  private constructor({ handle, location, token, store }: ConfirmationParts) {
+    this.location = location;
+    this.token = token;
+    this.lifecycle = previewFromHandle(
+      handle.lifecycle(),
+      null,
+      null,
+      location.installation(store),
+    );
+    freezeLifecycleDiagnostics(this.lifecycle);
+    attachHandle(this, handle);
+    Object.freeze(this);
+  }
+
+  get applicable(): boolean {
+    return this.lifecycle.applicable;
+  }
+
+  static {
+    createConfirmationPreview = (parts) => new LoadoutConfirmationPreview(parts);
+  }
+}
+
+export function previewLoadoutConfirmation(
+  token: LoadoutActivationToken,
+  location: LoadoutLocation,
+  store: StateStore,
+  options?: CallOptions,
+): Promise<LoadoutConfirmationPreview> {
+  return runReadOnly(options?.signal, async () => {
+    const validated = activationToken(token);
+    const handle = await awaitNative(
+      native.loadoutPreviewConfirmation(validated, locationHandle(location), storeHandle(store)),
+    );
+    return createConfirmationPreview({ handle, location, token: validated, store });
+  });
+}
+
+export function applyLoadoutConfirmation(
+  preview: LoadoutConfirmationPreview,
+  options?: LockOptions,
+): Promise<LoadoutConfirmationResult> {
+  return runMutation(options?.signal, async (token) => {
+    const handle = requireHandle(
+      preview,
+      LoadoutConfirmationPreview,
+      native.NativeLoadoutConfirmationPreview,
+      'preview must be a LoadoutConfirmationPreview',
+    );
+    const wire = await awaitNative(
+      native.loadoutApplyConfirmation(handle, { lockTimeoutMs: lockTimeout(options) }, token),
+    );
+    const lifecycle = installationResultFromWire(wire.lifecycle, preview.lifecycle.target);
+    freezeLifecycleDiagnostics(lifecycle);
+    freezeLifecycleDiagnostics(lifecycle.observation);
+    return Object.freeze({
+      location: preview.location,
+      lifecycle,
+      activation: activationFromWire(wire.activation),
     });
   });
 }

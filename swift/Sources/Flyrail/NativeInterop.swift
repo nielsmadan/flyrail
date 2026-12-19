@@ -15,6 +15,7 @@ package enum InteropCommand: String, Sendable {
     case hold
     case observe
     case renderHooks = "render-hooks"
+    case loadoutActivation = "loadout-activation"
 }
 
 package enum NativeInterop {

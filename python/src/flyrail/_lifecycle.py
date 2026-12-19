@@ -1,11 +1,27 @@
 import math
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 from flyrail._codec import encode
 from flyrail._filesystem import require_private_directories
+from flyrail._loadout_state import (
+    DIRECT_MUTATION,
+    RECOVER_ACTIVATION,
+    admission_previous,
+    members,
+    missing_receipt,
+    protect_requirements,
+    protect_scopes,
+    reconciled_cleanup,
+    require_authority,
+    retained_state,
+    scope_indexes,
+    scope_prefix,
+    source_claims,
+)
 from flyrail._observation import ObservationFailure
 from flyrail._resource_io import (
     admit,
@@ -20,17 +36,30 @@ from flyrail._resource_models import (
     Ancestor,
     Generation,
     Index,
+    IndexRecord,
+    LoadoutActivationPhase,
+    LoadoutIndex,
     Preparation,
     Receipt,
     ResourceRef,
     Revision,
+    resource_order,
+    source_index,
 )
-from flyrail._resource_plan import artifact_claim, plan_resource, resource, summary
+from flyrail._resource_plan import (
+    artifact_claim,
+    plan_resource,
+    resource,
+    snapshot_resource,
+    stored_receipt,
+    summary,
+)
 from flyrail._resource_transaction import cleanup, pending_recovery, prepare, publish, recover
 from flyrail._state import (
     destination_key,
     index_key,
     physical_location,
+    read_index,
     read_record,
     resource_key,
     store_lock,
@@ -51,6 +80,8 @@ from flyrail.configuration import (
     ResourceObservation,
     ResourcePlan,
     ResourceResult,
+    _LoadoutConfirmation,
+    _LoadoutSource,
 )
 from flyrail.editors import Acquisition, EditStatus
 from flyrail.models import OperationStatus
@@ -80,18 +111,18 @@ def error_detail(error: OSError | ObservationFailure | ValueError | StoreBusy) -
     return TargetError(ErrorCode.INVALID_STATE, str(error))
 
 
-def _index(identifier: str, target: InstallationTarget) -> Index | None:
-    result = read_record(target.store, index_key(identifier, target.context_digest), Index)
-    if result is not None and (
-        result.bundle_id != identifier or result.context_digest != target.context_digest
-    ):
-        raise failure(
-            ErrorCode.INVALID_STATE, "installation index context disagrees", target.store.location
-        )
-    return result
+def _index(identifier: str, target: InstallationTarget) -> IndexRecord | None:
+    return read_index(
+        target.store,
+        index_key(identifier, target.context_digest),
+        loadout=("destination", "loadout") in target.context,
+    )
 
 
-def _expects_receipt(index: Index | None, ref: ResourceRef) -> bool:
+def _expects_receipt(record: IndexRecord | None, ref: ResourceRef) -> bool:
+    if isinstance(record, LoadoutIndex) and any(member == ref for member, _ in record.retained):
+        return True
+    index = source_index(record)
     generations = () if index is None else (index.current, index.previous)
     return any(
         ref == member
@@ -101,21 +132,21 @@ def _expects_receipt(index: Index | None, ref: ResourceRef) -> bool:
     )
 
 
-def _missing_receipt(ref: ResourceRef) -> TargetError:
-    return TargetError(
-        ErrorCode.INVALID_STATE,
-        "recorded ownership receipt is missing; restore metadata before retrying",
-        ref.destination,
-    )
-
-
-def _check_receipt(store: StateStore, index: Index | None, ref: ResourceRef) -> None:
+def _check_receipt(store: StateStore, index: IndexRecord | None, ref: ResourceRef) -> None:
     if (
         _expects_receipt(index, ref)
         and read_record(store, resource_key(ref.destination, "receipt"), Receipt) is None
     ):
-        error = _missing_receipt(ref)
+        error = missing_receipt(ref)
         raise failure(error.code, error.message, error.path)
+
+
+def has_resource_recovery(store: StateStore, refs: tuple[ResourceRef, ...]) -> bool:
+    return any(
+        store.read(resource_key(ref.destination, entry)) is not None
+        for ref in refs
+        for entry in ("preparation", "journal")
+    )
 
 
 def _overlap(left: Path, right: Path) -> bool:
@@ -134,7 +165,7 @@ def _overlaps_transaction(path: Path, destination: Path) -> bool:
 
 def _references(
     rendered: RenderedBundle,
-    index: Index | None,
+    index: IndexRecord | None,
     target: InstallationTarget,
     bundle: Bundle | None,
     resolved: dict[str, ResourceRef] | None = None,
@@ -242,8 +273,12 @@ def _preview(
     target: InstallationTarget,
     acquisition: Acquisition,
     replace_modified: bool,
+    *,
+    loadout: bool = False,
 ) -> LifecyclePreview:
     index = _index(identifier, target)
+    if isinstance(index, LoadoutIndex) and not loadout:
+        raise failure(ErrorCode.CONFLICT, DIRECT_MUTATION, target.store.location)
     resolved = {artifact.id: resource(artifact) for artifact in rendered.artifacts}
     refs = _references(rendered, index, target, bundle, resolved)
     by_id = {artifact.id: artifact for artifact in rendered.artifacts}
@@ -288,6 +323,49 @@ def _preview(
         selected_artifacts.setdefault(ref, []).append(artifact)
     normalized_requirements = {key: tuple(sorted(value)) for key, value in requirements.items()}
     stable_requirements = {key: tuple(sorted(value)) for key, value in stable_contracts.items()}
+    provenance = scope_indexes(target.store, identifier, target.context_digest, refs)
+    cleanup = (
+        isinstance(index, LoadoutIndex) and index.phase is LoadoutActivationPhase.CLEANUP_PENDING
+    )
+    if cleanup and has_resource_recovery(target.store, refs):
+        raise failure(ErrorCode.RECOVERY_NEEDED, RECOVER_ACTIVATION, None)
+    remaining, completed = (
+        retained_state(index, target, selected_artifacts)
+        if isinstance(index, LoadoutIndex) and cleanup
+        else ((), ())
+    )
+    completed_refs = {receipt.resource for receipt in completed}
+    snapshots = {
+        ref: snapshot_resource(target.store, ref) for ref in refs if ref not in completed_refs
+    }
+    if not loadout:
+        protect_scopes(
+            target.store,
+            provenance,
+            tuple(state.receipt for state in snapshots.values() if state.receipt),
+        )
+    recovery = loadout and any(state.recovery for state in snapshots.values())
+    if isinstance(index, LoadoutIndex) and not cleanup and not recovery:
+        remaining, _ = retained_state(index, target)
+    source = (
+        source_claims(
+            identifier,
+            target,
+            index,
+            snapshots,
+            {
+                (ref.destination, claim.identity(ref.authority)): artifact
+                for (ref, claim), artifact in grouped.items()
+            },
+            normalized_requirements,
+            stable_requirements,
+            replace_modified,
+            remaining,
+        )
+        if loadout and not recovery
+        else None
+    )
+    retirements = {} if source is None else dict(source.retirements)
     plans = tuple(
         plan_resource(
             target.store,
@@ -300,15 +378,26 @@ def _preview(
             replace_modified,
             normalized_requirements,
             stable_requirements,
+            snapshot=snapshots[ref],
+            retire_claims=frozenset(retirements.get(ref, ())) if loadout else None,
         )
-        for ref in refs
+        for ref in snapshots
     )
     plans = tuple(
-        replace(plan, after=plan.before, error=_missing_receipt(plan.resource))
+        replace(plan, after=plan.before, error=missing_receipt(plan.resource))
         if plan.previous is None and _expects_receipt(index, plan.resource)
         else plan
         for plan in plans
     )
+    if loadout and provenance:
+        protect_scopes(
+            target.store,
+            provenance,
+            tuple(plan.previous for plan in plans if plan.previous is not None),
+            planned={plan.resource: plan.receipt for plan in plans},
+        )
+    if source is not None:
+        protect_requirements(source, plans)
     generation = (
         None
         if bundle is None
@@ -336,6 +425,8 @@ def _preview(
         if any(notice.kind is NoticeKind.UNSUPPORTED for notice in rendered.notices)
         else None
     )
+    if recovery:
+        error = TargetError(ErrorCode.RECOVERY_NEEDED, RECOVER_ACTIVATION)
     return LifecyclePreview(
         identifier,
         bundle,
@@ -343,12 +434,16 @@ def _preview(
         target,
         acquisition,
         replace_modified,
-        index,
+        source_index(index),
         generation,
         plans
-        if any(plan.error is not None for plan in plans)
+        if error is not None or any(plan.error is not None for plan in plans)
         else _order(plans, rendered, resolved),
         error,
+        _loadout=_LoadoutSource(() if source is None else source.retained) if loadout else None,
+        _scope_indexes=provenance,
+        _completed_retirements=completed,
+        _loadout_index=index if isinstance(index, LoadoutIndex) else None,
     )
 
 
@@ -359,22 +454,78 @@ def _public_preview(
     target: InstallationTarget,
     acquisition: Acquisition,
     replace_modified: bool,
+    *,
+    loadout: bool = False,
 ) -> LifecyclePreview:
     try:
-        return _preview(identifier, bundle, rendered, target, acquisition, replace_modified)
+        return _preview(
+            identifier, bundle, rendered, target, acquisition, replace_modified, loadout=loadout
+        )
     except (OSError, ObservationFailure, _UnsafeDestination, StoreBusy) as error:
-        return LifecyclePreview(
+        return _failed_preview(
             identifier,
             bundle,
             rendered,
             target,
             acquisition,
             replace_modified,
-            None,
-            None,
-            (),
             error_detail(error),
+            loadout=loadout,
         )
+
+
+def _failed_preview(
+    identifier: str,
+    bundle: Bundle | None,
+    rendered: RenderedBundle,
+    target: InstallationTarget,
+    acquisition: Acquisition,
+    replace_modified: bool,
+    error: TargetError,
+    *,
+    loadout: bool,
+) -> LifecyclePreview:
+    return LifecyclePreview(
+        identifier,
+        bundle,
+        rendered,
+        target,
+        acquisition,
+        replace_modified,
+        None,
+        None,
+        (),
+        error,
+        _loadout=_LoadoutSource(()) if loadout else None,
+    )
+
+
+def preview_loadout_source(
+    bundle_id: str,
+    bundle: Bundle | None,
+    rendered: RenderedBundle,
+    target: InstallationTarget,
+    replace_modified: bool,
+    *,
+    error: TargetError | None = None,
+) -> LifecyclePreview:
+    validate_identifier(bundle_id, "bundle id")
+    if not isinstance(replace_modified, bool):
+        raise TypeError("invalid replacement policy")
+    if error is not None:
+        return _failed_preview(
+            bundle_id,
+            bundle,
+            rendered,
+            target,
+            Acquisition.CONFLICT,
+            replace_modified,
+            error,
+            loadout=True,
+        )
+    return _public_preview(
+        bundle_id, bundle, rendered, target, Acquisition.CONFLICT, replace_modified, loadout=True
+    )
 
 
 def preview(
@@ -413,34 +564,58 @@ def inspect_installation(bundle_id: str, target: InstallationTarget) -> Installa
     validate_identifier(bundle_id, "bundle id")
     if type(target) is not InstallationTarget:
         raise TypeError("target must be an InstallationTarget")
+    try:
+        record = _index(bundle_id, target)
+    except (OSError, ObservationFailure, ValueError, StoreBusy) as error:
+        return InstallationObservation(
+            bundle_id, target, (), False, False, error=error_detail(error)
+        )
+    return _installation_state(bundle_id, target, record)
+
+
+def _installation_state(
+    bundle_id: str, target: InstallationTarget, record: IndexRecord | None
+) -> InstallationObservation:
     resources: list[ResourceObservation] = []
     try:
-        index = _index(bundle_id, target)
+        index = source_index(record)
+        current = index.current if index else None
+        expected = set() if current is None else members(current.membership)
+        active_refs = (
+            {ref for ref, _ in current.membership}
+            if isinstance(record, LoadoutIndex) and current is not None
+            else set()
+        )
+        retained_only = (
+            members(record.retained) - expected if isinstance(record, LoadoutIndex) else set()
+        )
         for ref in () if index is None else index.resources:
             try:
                 _check_receipt(target.store, index, ref)
-                resources.append(summary(target.store, ref))
+                if ref in active_refs:
+                    require_authority(target.store, ref)
+                observed = summary(target.store, ref)
+                if retained_only:
+                    observed = replace(
+                        observed,
+                        claims=tuple(
+                            claim
+                            for claim in observed.claims
+                            if claim.bundle_id != bundle_id
+                            or (ref.destination, claim.claim_id) not in retained_only
+                        ),
+                    )
+                resources.append(observed)
             except (OSError, ObservationFailure, ValueError) as error:
                 resources.append(ResourceObservation(ref.destination, error=error_detail(error)))
-        current = index.current if index else None
-        pending = index is not None and (
-            index.pending is not None or bool(index.residual) or index.previous is not None
-        )
+        pending = index is not None and index.incomplete
         actual = {
             (item.destination, claim.claim_id)
             for item in resources
             for claim in item.claims
             if claim.bundle_id == bundle_id
         }
-        expected = (
-            set()
-            if current is None
-            else {
-                (ref.destination, identifier)
-                for ref, ids in current.membership
-                for identifier in ids
-            }
-        )
+        prefix = scope_prefix(target.context_digest) if isinstance(record, LoadoutIndex) else None
         intact = all(
             not item.error
             and not item.recovery_paths
@@ -449,6 +624,7 @@ def inspect_installation(bundle_id: str, target: InstallationTarget) -> Installa
                 and claim.version == current.version
                 and claim.bundle_digest == current.bundle_digest
                 and claim.render_digest == current.render_digest
+                and (prefix is None or claim.artifact_id.startswith(prefix))
                 and claim.status is EditStatus.CURRENT
                 for claim in item.claims
                 if claim.bundle_id == bundle_id
@@ -479,8 +655,27 @@ def _timeout(timeout: float) -> None:
 
 
 @contextmanager
+def resource_locks(
+    store: StateStore, refs: tuple[ResourceRef, ...], timeout: float
+) -> Iterator[None]:
+    with ExitStack() as stack:
+        for ref in sorted(refs, key=resource_order):
+            stack.enter_context(
+                store_lock(store, f"resource/{destination_key(ref.destination)}", timeout)
+            )
+        yield
+
+
+@contextmanager
 def locks(
-    identifier: str, target: InstallationTarget, refs: tuple[ResourceRef, ...], timeout: float
+    identifier: str,
+    target: InstallationTarget,
+    refs: tuple[ResourceRef, ...],
+    timeout: float,
+    *,
+    check: Callable[[], None] | None = None,
+    metadata_only: tuple[ResourceRef, ...] = (),
+    on_resource_busy: Callable[[], None] | None = None,
 ) -> Iterator[tuple[Ancestor, ...]]:
     created: list[Ancestor] = []
 
@@ -493,7 +688,7 @@ def locks(
                     continue
                 created.append(ancestors(parent / "child")[-1])
 
-    ordered = sorted(refs, key=lambda item: str(item.destination))
+    ordered = sorted((ref for ref in refs if ref not in metadata_only), key=resource_order)
     for ref in ordered:
         require_private_directories(ref.destination.parent)
     location, staging = target.store.location, target.store.staging_directory
@@ -501,15 +696,20 @@ def locks(
         create_parents(physical_location(location))
     if staging is not None:
         create_parents(physical_location(staging) / "transaction")
-    with ExitStack() as stack:
-        stack.enter_context(
-            store_lock(target.store, index_key(identifier, target.context_digest), timeout)
-        )
+    with (
+        store_lock(target.store, index_key(identifier, target.context_digest), timeout),
+        ExitStack() as stack,
+    ):
+        try:
+            stack.enter_context(resource_locks(target.store, refs, timeout))
+        except ObservationFailure as error:
+            if on_resource_busy is not None and error.error.code is ErrorCode.BUSY:
+                on_resource_busy()
+            raise
+        if check is not None:
+            check()
         for ref in ordered:
             validate_kind(ref)
-            stack.enter_context(
-                store_lock(target.store, f"resource/{destination_key(ref.destination)}", timeout)
-            )
             create_parents(ref.destination)
             admit(target.store, ref)
         yield tuple(created)
@@ -518,7 +718,7 @@ def locks(
 def _fresh(preview: LifecyclePreview, *, created: tuple[Ancestor, ...] = ()) -> LifecyclePreview:
     for condition in preview._read_preconditions:
         condition.require()
-    _require_index(preview, preview.index)
+    _require_preconditions(preview)
     store = preview.target.store
 
     def checked(plan: ResourcePlan) -> tuple[Ancestor, ...]:
@@ -552,7 +752,45 @@ def _fresh(preview: LifecyclePreview, *, created: tuple[Ancestor, ...] = ()) -> 
     return replace(preview, resources=tuple(resources))
 
 
-def _require_index(preview: LifecyclePreview, expected: Index | None) -> None:
+def _require_preconditions(preview: LifecyclePreview) -> None:
+    record = preview._index_record
+    _require_index(preview, record)
+    target = preview.target
+    completed = preview._completed_retirements
+    refs = tuple(plan.resource for plan in preview.resources) + tuple(
+        receipt.resource for receipt in completed
+    )
+    provenance = scope_indexes(target.store, preview.bundle_id, target.context_digest, refs)
+    if provenance != preview._scope_indexes:
+        raise failure(
+            ErrorCode.CONCURRENT_CHANGE, "preview Loadout ownership changed", target.store.location
+        )
+    if provenance and not isinstance(preview._loadout, _LoadoutConfirmation):
+        protect_scopes(
+            target.store,
+            provenance,
+            tuple(plan.previous for plan in preview.resources if plan.previous),
+            planned={plan.resource: plan.receipt for plan in preview.resources}
+            if isinstance(preview._loadout, _LoadoutSource)
+            else None,
+        )
+    if preview._loadout is not None and record is not None:
+        recorded = set(record.resources)
+        for plan in preview.resources:
+            if plan.resource in recorded and plan.previous is not None:
+                require_authority(target.store, plan.resource)
+    for receipt in completed:
+        ref = receipt.resource
+        if target.store.read(resource_key(ref.destination, "receipt")) != encode(
+            receipt
+        ) or has_resource_recovery(target.store, (ref,)):
+            raise failure(
+                ErrorCode.CONCURRENT_CHANGE, "preview retirement evidence changed", ref.destination
+            )
+        require_authority(target.store, ref)
+
+
+def _require_index(preview: LifecyclePreview, expected: IndexRecord | None) -> None:
     target = preview.target
     if target.store.read(index_key(preview.bundle_id, target.context_digest)) != (
         None if expected is None else encode(expected)
@@ -577,6 +815,65 @@ def recovery_paths(
     return (directory,) if preparation is not None and preparation.directory == directory else ()
 
 
+def _transition(preview: LifecyclePreview) -> tuple[IndexRecord, IndexRecord] | None:
+    identifier, target = preview.bundle_id, preview.target
+    record, policy = preview._index_record, preview._loadout
+    index = source_index(record)
+    unchanged = all(
+        plan.before == plan.after and plan.previous == plan.receipt for plan in preview.resources
+    )
+    if isinstance(policy, _LoadoutConfirmation):
+        if not isinstance(record, LoadoutIndex) or policy != _LoadoutConfirmation(
+            record.index.bundle_id, record.index.context_digest, record.activation_id
+        ):
+            raise failure(ErrorCode.CONFLICT, DIRECT_MUTATION, target.store.location)
+        if record.phase is LoadoutActivationPhase.CONFIRMED:
+            return None
+        return (
+            replace(record, phase=LoadoutActivationPhase.CLEANUP_PENDING),
+            replace(record, phase=LoadoutActivationPhase.CONFIRMED, retained=()),
+        )
+    if isinstance(record, LoadoutIndex) and not isinstance(policy, _LoadoutSource):
+        raise failure(ErrorCode.CONFLICT, DIRECT_MUTATION, target.store.location)
+    migrating = isinstance(policy, _LoadoutSource) and isinstance(record, Index)
+    if unchanged and (
+        (index is None and preview.bundle is None)
+        or (
+            index is not None
+            and index.current == preview.generation
+            and not index.incomplete
+            and not migrating
+        )
+    ):
+        return None
+    refs = tuple(plan.resource for plan in preview.resources)
+    if isinstance(record, LoadoutIndex):
+        source_refs = set(record.index.resources)
+        if preview.generation is not None:
+            source_refs.update(ref for ref, _ in preview.generation.membership)
+        refs = tuple(
+            plan.resource
+            for plan in preview.resources
+            if plan.resource in source_refs
+            or plan.previous != plan.receipt
+            or plan.before != plan.after
+        )
+    current = None if index is None else index.current
+    previous = (
+        admission_previous(index, preview.resources)
+        if isinstance(policy, _LoadoutSource)
+        else current
+    )
+    pending = Index(identifier, target.context_digest, current, preview.generation, previous, refs)
+    final = Index(identifier, target.context_digest, preview.generation)
+    if isinstance(policy, _LoadoutSource):
+        admitted = LoadoutIndex(
+            pending, uuid.uuid4().hex, LoadoutActivationPhase.PENDING, policy.retained
+        )
+        return admitted, replace(admitted, index=final)
+    return pending, final
+
+
 def _run(preview: LifecyclePreview) -> InstallationResult:
     target, identifier = preview.target, preview.bundle_id
     results: list[ResourceResult] = []
@@ -591,36 +888,18 @@ def _run(preview: LifecyclePreview) -> InstallationResult:
             OperationStatus.FAILED, inspect_installation(identifier, target), error=detail
         )
     preview = _fresh(preview)
-    previous = preview.index
-    pending = Index(
-        identifier,
-        target.context_digest,
-        previous.current if previous else None,
-        preview.generation,
-        previous.current if previous else None,
-        tuple(plan.resource for plan in preview.resources),
-    )
-    unchanged = all(
-        plan.before == plan.after and plan.previous == plan.receipt for plan in preview.resources
-    )
-    if (
-        unchanged
-        and previous is not None
-        and previous.current == preview.generation
-        and not previous.pending
-        and not previous.residual
-    ):
+    transition = _transition(preview)
+    if transition is None:
         return InstallationResult(
             OperationStatus.UNCHANGED,
             inspect_installation(identifier, target),
             notices=preview.rendered.notices,
         )
-    if unchanged and previous is None and preview.bundle is None:
-        return InstallationResult(
-            OperationStatus.UNCHANGED, inspect_installation(identifier, target)
-        )
+    pending, final = transition
     key = index_key(identifier, target.context_digest)
-    write_record(target.store, key, pending, expected=preview.index)
+    record = preview._index_record
+    if pending != record:
+        write_record(target.store, key, pending, expected=record)
     failed: TargetError | None = None
     changed: dict[Path, Revision] = {}
     for plan in preview.resources:
@@ -675,12 +954,7 @@ def _run(preview: LifecyclePreview) -> InstallationResult:
             break
     if failed is None:
         try:
-            write_record(
-                target.store,
-                key,
-                Index(identifier, target.context_digest, preview.generation),
-                expected=pending,
-            )
+            write_record(target.store, key, final, expected=pending)
         except (OSError, ObservationFailure, ValueError, StoreBusy) as error:
             failed = error_detail(error)
     applied = any(item.status is OperationStatus.APPLIED for item in results)
@@ -706,9 +980,40 @@ def _run(preview: LifecyclePreview) -> InstallationResult:
     )
 
 
-def apply_preview(preview: LifecyclePreview, *, lock_timeout: float = 0) -> InstallationResult:
-    if type(preview) is not LifecyclePreview:
-        raise TypeError("apply requires a LifecyclePreview")
+def rejected_loadout_preview(
+    preview: LifecyclePreview, error: TargetError | None = None
+) -> InstallationResult:
+    error = error or TargetError(ErrorCode.CONFLICT, DIRECT_MUTATION, preview.target.store.location)
+    return InstallationResult(
+        OperationStatus.FAILED,
+        InstallationObservation(preview.bundle_id, preview.target, (), False, False, error=error),
+        error=error,
+    )
+
+
+@contextmanager
+def locked_preview(
+    preview: LifecyclePreview,
+    lock_timeout: float,
+    *,
+    on_resource_busy: Callable[[], None] | None = None,
+) -> Iterator[LifecyclePreview]:
+    _timeout(lock_timeout)
+    _fresh(preview)
+    completed = tuple(receipt.resource for receipt in preview._completed_retirements)
+    with locks(
+        preview.bundle_id,
+        preview.target,
+        tuple(plan.resource for plan in preview.resources) + completed,
+        lock_timeout,
+        check=lambda: _require_preconditions(preview),
+        metadata_only=completed,
+        on_resource_busy=on_resource_busy,
+    ) as created:
+        yield _fresh(preview, created=created)
+
+
+def _apply(preview: LifecyclePreview, lock_timeout: float) -> InstallationResult:
     _timeout(lock_timeout)
     if preview.error is not None:
         return InstallationResult(
@@ -720,20 +1025,29 @@ def apply_preview(preview: LifecyclePreview, *, lock_timeout: float = 0) -> Inst
     if not preview.rendered.supported:
         return _unsupported_result(preview.bundle_id, preview.rendered, preview.target)
     try:
-        _fresh(preview)
-        with locks(
-            preview.bundle_id,
-            preview.target,
-            tuple(plan.resource for plan in preview.resources),
-            lock_timeout,
-        ) as created:
-            return _run(_fresh(preview, created=created))
+        with locked_preview(preview, lock_timeout) as fresh:
+            return _run(fresh)
     except (OSError, ObservationFailure, ValueError, StoreBusy) as error:
         return InstallationResult(
             OperationStatus.FAILED,
             inspect_installation(preview.bundle_id, preview.target),
             error=error_detail(error),
         )
+
+
+def apply_preview(preview: LifecyclePreview, *, lock_timeout: float = 0) -> InstallationResult:
+    if type(preview) is not LifecyclePreview:
+        raise TypeError("apply requires a LifecyclePreview")
+    _timeout(lock_timeout)
+    if preview._loadout is not None or isinstance(preview._index_record, LoadoutIndex):
+        return rejected_loadout_preview(preview)
+    return _apply(preview, lock_timeout)
+
+
+def apply_loadout_source(preview: LifecyclePreview, lock_timeout: float) -> InstallationResult:
+    if not isinstance(preview._loadout, _LoadoutSource):
+        return rejected_loadout_preview(preview)
+    return _apply(preview, lock_timeout)
 
 
 def _unsupported_result(
@@ -748,7 +1062,10 @@ def _unsupported_result(
 
 
 def _recover_locked(
-    identifier: str, target: InstallationTarget, index: Index | None, refs: tuple[ResourceRef, ...]
+    identifier: str,
+    target: InstallationTarget,
+    index: IndexRecord | None,
+    refs: tuple[ResourceRef, ...],
 ) -> InstallationResult:
     if _index(identifier, target) != index:
         raise failure(
@@ -782,6 +1099,30 @@ def _recover_locked(
                 result.error,
             )
     changed = any(result.status is OperationStatus.APPLIED for result in results)
+    if isinstance(index, LoadoutIndex) and index.phase is LoadoutActivationPhase.CLEANUP_PENDING:
+        try:
+            remaining, completed = retained_state(index, target)
+            completed_refs = {receipt.resource for receipt in completed}
+            relevant = tuple(ref for ref in refs if ref not in completed_refs)
+            for ref in relevant:
+                validate_kind(ref)
+            snapshots = {ref: snapshot_resource(target.store, ref) for ref in relevant}
+            reconciled = reconciled_cleanup(index, target, snapshots, remaining)
+            if reconciled != index:
+                write_record(
+                    target.store,
+                    index_key(identifier, target.context_digest),
+                    reconciled,
+                    expected=index,
+                )
+                changed = True
+        except (OSError, ObservationFailure, ValueError, StoreBusy) as error:
+            return InstallationResult(
+                OperationStatus.PARTIAL if changed else OperationStatus.FAILED,
+                inspect_installation(identifier, target),
+                tuple(results),
+                error_detail(error),
+            )
     return InstallationResult(
         OperationStatus.APPLIED if changed else OperationStatus.UNCHANGED,
         inspect_installation(identifier, target),
@@ -803,7 +1144,33 @@ def recover_installation(
                 OperationStatus.UNCHANGED, inspect_installation(bundle_id, target)
             )
         refs = _references(RenderedBundle(()), index, target, None)
-        with locks(bundle_id, target, refs, lock_timeout):
+
+        def check() -> None:
+            if _index(bundle_id, target) != index:
+                raise failure(
+                    ErrorCode.CONCURRENT_CHANGE,
+                    "index changed while acquiring locks",
+                    target.store.location,
+                )
+            if isinstance(index, LoadoutIndex):
+                if index.phase is not LoadoutActivationPhase.CLEANUP_PENDING:
+                    retained_state(index, target)
+                for ref in refs:
+                    _check_receipt(target.store, index, ref)
+                    if stored_receipt(target.store, ref) is not None:
+                        require_authority(target.store, ref)
+
+        if (
+            isinstance(index, LoadoutIndex)
+            and index.phase is LoadoutActivationPhase.CLEANUP_PENDING
+        ):
+            with (
+                store_lock(target.store, index_key(bundle_id, target.context_digest), lock_timeout),
+                resource_locks(target.store, refs, lock_timeout),
+            ):
+                check()
+                return _recover_locked(bundle_id, target, index, refs)
+        with locks(bundle_id, target, refs, lock_timeout, check=check):
             return _recover_locked(bundle_id, target, index, refs)
     except (OSError, ObservationFailure, ValueError, StoreBusy) as error:
         return InstallationResult(
@@ -827,8 +1194,36 @@ def _sync(
         return _unsupported_result(identifier, rendered, target)
     try:
         index = _index(identifier, target)
+        if isinstance(index, LoadoutIndex):
+            raise failure(ErrorCode.CONFLICT, DIRECT_MUTATION, target.store.location)
         refs = _references(rendered, index, target, bundle)
-        with locks(identifier, target, refs, lock_timeout):
+        provenance = scope_indexes(target.store, identifier, target.context_digest, refs)
+
+        def check() -> None:
+            if _index(identifier, target) != index:
+                raise failure(
+                    ErrorCode.CONCURRENT_CHANGE,
+                    "index changed while acquiring locks",
+                    target.store.location,
+                )
+            if scope_indexes(target.store, identifier, target.context_digest, refs) != provenance:
+                raise failure(
+                    ErrorCode.CONCURRENT_CHANGE,
+                    "preview Loadout ownership changed",
+                    target.store.location,
+                )
+            if provenance:
+                protect_scopes(
+                    target.store,
+                    provenance,
+                    tuple(
+                        receipt
+                        for ref in refs
+                        if (receipt := stored_receipt(target.store, ref)) is not None
+                    ),
+                )
+
+        with locks(identifier, target, refs, lock_timeout, check=check):
             recovered = _recover_locked(identifier, target, index, refs)
             if recovered.error is not None:
                 return recovered

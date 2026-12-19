@@ -311,6 +311,11 @@ public struct ResourcePlan: Sendable, Hashable {
     }
 }
 
+package enum LifecycleLoadoutPolicy: Sendable, Hashable {
+    case source([GenerationMember])
+    case confirmation(LoadoutActivationToken)
+}
+
 public struct LifecyclePreview: Sendable, Hashable {
     public let bundleID: String
     public let bundle: FlyrailBundle?
@@ -318,19 +323,32 @@ public struct LifecyclePreview: Sendable, Hashable {
     public let target: InstallationTarget
     public let acquisition: Acquisition
     public let replaceModified: Bool
-    public let index: Index?
+    public var index: Index? {
+        indexRecord?.index
+    }
+
     public let generation: Generation?
     public let resources: [ResourcePlan]
     public let error: TargetError?
     package let artifactsByResource: [ResourceRef: [RenderedArtifact]]
     package let loadoutReads: [LoadoutRead]
+    package let indexRecord: IndexRecord?
+    package let loadoutPolicy: LifecycleLoadoutPolicy?
+    package let scopeIndexes: [ScopedLoadoutIndex]
+    package let completedRetirements: [Receipt]
+
+    package var lockResources: [ResourceRef] {
+        resources.map(\.resource) + completedRetirements.map(\.resource)
+    }
 
     package init(
         bundleID: String, bundle: FlyrailBundle?, rendered: RenderedBundle, target: InstallationTarget,
         acquisition: Acquisition, replaceModified: Bool, index: Index?, generation: Generation?,
         resources: [ResourcePlan], error: TargetError? = nil,
         artifactsByResource: [ResourceRef: [RenderedArtifact]] = [:],
-        loadoutReads: [LoadoutRead] = [],
+        loadoutReads: [LoadoutRead] = [], indexRecord: IndexRecord? = nil,
+        loadoutPolicy: LifecycleLoadoutPolicy? = nil, scopeIndexes: [ScopedLoadoutIndex] = [],
+        completedRetirements: [Receipt] = [],
     ) throws {
         try validateIdentifier(bundleID, label: "bundle id")
         guard bundle == nil || bundle?.identity.id == bundleID else {
@@ -342,12 +360,15 @@ public struct LifecyclePreview: Sendable, Hashable {
         self.target = target
         self.acquisition = acquisition
         self.replaceModified = replaceModified
-        self.index = index
+        self.indexRecord = indexRecord ?? index.map(IndexRecord.installation)
         self.generation = generation
         self.resources = resources
         self.error = error
         self.artifactsByResource = artifactsByResource
         self.loadoutReads = loadoutReads
+        self.loadoutPolicy = loadoutPolicy
+        self.scopeIndexes = scopeIndexes
+        self.completedRetirements = completedRetirements
     }
 
     public var applicable: Bool {

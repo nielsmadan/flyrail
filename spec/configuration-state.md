@@ -35,9 +35,10 @@ security metadata, including later restrictive mode changes.
 ## Logical generations
 
 Before any resource content is published, the index records desired `pending`
-membership, the completed `current` generation as `previous`, and resource
-references needed for interrupted or retired claims. Source-free inspection and
-removal traverse the union of all generations and `residual`.
+membership, the completed `current` generation as the basis for `previous`, and
+resource references needed for interrupted or retired claims. Loadout source
+admission can extend `previous` with receipt-backed claims. Source-free inspection
+and removal traverse the union of all generations and `residual`.
 
 A completed generation records version, bundle digest, render digest and exact
 resource/claim membership. Current state requires all expected claims with those
@@ -56,8 +57,8 @@ re-observes receipts and reconciles membership; only completion replaces the ind
 with the new current generation. An empty completed removal has no active bundle
 generation.
 
-Current and previous committed generation resources require a valid resource
-receipt. A missing receipt is invalid ownership state: inspection reports the
+Resources in current and previous membership require a valid resource receipt.
+A missing receipt is invalid ownership state: inspection reports the
 resource error, and mutation preserves the index, payload and remaining recovery
 evidence. The index never supplies deletion or baseline-restoration authority.
 Pending first-install resources can lack receipts before committing. A valid
@@ -77,6 +78,92 @@ their agent, scope, home and routing variables remain immutable preview
 context without changing the index's context digest.
 An index cannot relocate authority or grant ownership by pointing to an arbitrary
 metadata file.
+
+## Loadout membership and scope protection
+
+A [Loadout wrapper](receipt-format.md#loadout-index) keeps two memberships.
+The nested index records current source and interrupted source work. The retained
+pairs keep precise runtime claims reachable through a later update or removal.
+Enumerate and lock the union. Source inspection checks the nested membership
+and generation attribution, omitting retained-only claims. A claim present
+in both memberships must still be intact and have the current attribution
+for the source observation to be current. Activation inspection validates
+the retained claims against their own receipts and reports cleanup progress.
+
+Loadout resolves runtime retention under its installation index lock followed by
+the ordinary sorted resource locks. Source planning preserves held claims
+explicitly, alongside the desired source-generation membership. Cleanup plans
+bind the exact claims authorized to retire. A preview and its lifecycle value
+must carry the operation policy. Generic application of a Loadout lifecycle
+value must enforce that policy or reject the value before it performs I/O.
+Apply, preimage revalidation and pending and final compare-and-set use the
+complete wrapper, including the activation ID, phase and retained references.
+
+After existing journal resolution and preview revalidation under the installation
+and resource locks, begin the new `previous` with the old `current` membership.
+Add exact claims from the old `previous` and `pending` that still appear in their
+validated prepublication receipts with matching resource, bundle and scope.
+Pending-only evidence also requires matching version, bundle digest and render
+digest. Validate their recorded resource authority before admission can create it.
+Carry a published claim even when the new `pending` contains its physical ID.
+Deduplicate per resource and sort merged destinations by canonical UTF-8 bytes
+and IDs by ASCII. Keep the old `current` representation when no IDs are added.
+
+The old `current`, then the old `previous`, then the old `pending` supplies the
+first available descriptor for the merged membership. The descriptor anchors the
+record. Carried claims keep their own receipt attribution, which can span several
+interrupted generations. With no completed generation and no carried claims,
+`previous` is null. `current` continues to describe the last completed generation
+and `pending` describes the desired generation or is null on removal. Recovery
+keeps the admitted wrapper. Successful source finalization clears `previous`,
+`pending` and `residual`.
+
+An ordinary direct mutation targeting a wrapped index fails with `conflict`.
+Direct inspection and recovery can use wrapper-aware paths. Recovery can finish
+previously recorded transactions without obtaining authority to start deletions.
+
+Generic mutation via a different index must protect the same bundle's Loadout
+claims from replacement and implicit retirement. Consult the bundle's index keys
+with a 64-character lowercase hexadecimal context suffix. Match a receipt claim
+by exact resource and ID in current, previous, pending or retained membership and
+validate its resource authority. The bundle ID must agree and the artifact ID
+must begin with the protecting context digest's first 32 characters followed by
+a hyphen. A receipt claim that matches only pending membership must also match
+the pending version, bundle digest and render digest. Wrapped source retention
+and implicit retirement use the same lookup. Residual references supply
+destinations for inspection, recovery and removal. Only explicit membership
+supplies claim IDs.
+
+A Loadout source update or removal may implicitly retire a matched claim only
+when the claim is outside the desired and held memberships. Preserve unmatched
+claims and their payloads on dropped resources and during source-free removal.
+A desired resource with any unmatched same-bundle claim fails preflight with
+`conflict` at that resource, including disjoint selectors and matching physical
+claim IDs. A preserved claim on an affected resource must keep its requirements
+through source publication and subsequent activation confirmation. The ordinary
+direct lifecycle continues to use its existing receipt ownership rules.
+
+Bind the provenance relevant to every affected resource, including empty
+provenance, in the immutable preview. Re-enumerate the bundle's index keys
+and validate that provenance under the sorted resource locks before publisher
+preflight. This detects new keys and newly migrated or changed wrappers.
+The writer changing protection must also hold those resource locks. Acquiring
+the locks of other indexes while holding resource locks can deadlock these
+writers and is forbidden.
+
+Legacy inspection reads a schema-2 index without migration. The first admitted
+Loadout source mutation wraps surviving explicit evidence through the ordinary
+pending-index compare-and-set. Exact protection starts with memberships still
+present at migration. A legacy writer can discard IDs by superseding pending
+membership. A residual destination alone cannot recover those IDs. Removal can
+leave ownership and payloads for claims whose explicit membership was lost.
+Updates targeting those resources can fail with an ownership conflict. Identical
+physical claim IDs with indistinguishable receipt attribution remain aliases
+under the [claim identity model](resource-authority.md#claim-identity-and-overlap).
+See [source mutations](loadout.md#source-mutations) for a same-content legacy apply
+and retries after partial source publication. Older readers fail closed when
+they see a wrapper at the same key. Coordinating old and new writers or protecting
+against old generic callers using a different index is outside this protocol.
 
 ## Preview and preflight
 

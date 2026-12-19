@@ -121,6 +121,11 @@ type LifecyclePreview struct {
 	resources         []ResourcePlan
 	err               *TargetError
 	readPreconditions []loadoutInput
+	loadoutSource     bool
+	confirmation      *LoadoutActivationToken
+	retained          []membership
+	scopeIndexes      []scopeIndex
+	completed         []receipt
 }
 
 // BundleID returns the bundle id the preview installs or removes.
@@ -200,6 +205,14 @@ func (p *LifecyclePreview) withResources(resources []ResourcePlan) *LifecyclePre
 	copied := *p
 	copied.resources = resources
 	return &copied
+}
+
+func (p *LifecyclePreview) lockReferences() []ResourceRef {
+	refs := planResources(p.resources)
+	for _, completed := range p.completed {
+		refs = append(refs, completed.resource)
+	}
+	return refs
 }
 
 func validateBundleID(bundleID string) error {

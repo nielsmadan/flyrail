@@ -13,6 +13,7 @@ execute bundled commands or use the network.
 | Editing | `editors` | Pure section/JSON/JSONC/TOML proposals with scoped baselines and creation provenance. |
 | Observation/planning | `configuration`, `_resource_plan`, `_lifecycle` | Resource summaries, immutable previews and logical index membership. |
 | Persistence | `_codec`, `_resource_models`, `_resource_transaction` | Closed state records, complete revisions, journal and receipt commit. |
+| Loadout source and activation | `loadout`, `_loadout_render`, `_loadout_state` | Source mapping, receipt-backed runtime retention and host confirmation. |
 | Native I/O | `_resource_io`, `_security`, `_filesystem` | Safe observations, private metadata, security preservation, locks and exclusive publication. |
 
 The skill convenience API adapts named subtrees into this same kernel. Every

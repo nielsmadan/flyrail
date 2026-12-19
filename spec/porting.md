@@ -81,16 +81,18 @@ Bind full preimages, ancestors, receipts and index to immutable previews. Unknow
 foreign edits during recovery are not selectively reconstructed. Retain old asset
 revisions required after a partial reference update.
 
-Implementations never share a state store. Before claiming interoperability, run
-the same scenarios through each implementation with its own store on every
-supported OS and compare results, destination bytes and modes, and store records
-with transaction ids, node identities and absolute roots normalized. Include
+For independent differential runs, give each implementation its own state store.
+Run the same scenarios on every supported OS and compare results, destination
+bytes and modes, and store records with transaction IDs, node identities and
+absolute roots normalized. Include
 equal-byte adoption, takeover restoration, retargeting, index-write failure,
 interrupted-writer recovery, native security transitions and interrupted
 cleanup/rollback, plus two applications in different implementations sharing one
-document through separate stores. None of the
-ports may infer cross-resource atomicity or power-loss durability from shared
-receipt formats.
+document through separate stores. The [Loadout activation handoff](loadout.md#activation-vectors-and-driver)
+runs implementations sequentially against the same filesystem root and exact
+store bytes so a later process can continue source or cleanup transactions.
+Shared receipt formats confer no cross-resource atomicity or power-loss
+durability guarantees.
 
 ## Bindings
 

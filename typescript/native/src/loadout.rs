@@ -7,16 +7,19 @@ use crate::errors::{BindingError, BindingResult, tagged};
 use crate::guard::guarded;
 use crate::hooks::NativeHookRuntime;
 use crate::lifecycle::{
-    NativeInstallationTarget, NativeLifecyclePreview, mutation, write_installation_observation,
+    NativeInstallationTarget, NativeLifecyclePreview, mutation,
+    wrap_preview as wrap_lifecycle_preview, write_installation_observation,
     write_installation_result,
 };
+use crate::observations::{path_texts, write_target_error};
 use crate::pool::{Built, spawn_promise};
 use crate::stores::NativeStateStore;
 use crate::targets::{JsPair, lossy};
 use flyrail::{
-    Agent, LoadoutDiagnostic, LoadoutDiscovery, LoadoutImpact, LoadoutLocation, LoadoutOptions,
-    LoadoutPreview, LoadoutResult, LoadoutSelector, LoadoutSetup, LoadoutSource, Platform,
-    StateStore,
+    Agent, LoadoutActivationObservation, LoadoutActivationToken, LoadoutConfirmationPreview,
+    LoadoutConfirmationResult, LoadoutDiagnostic, LoadoutDiscovery, LoadoutImpact, LoadoutLocation,
+    LoadoutOptions, LoadoutPreview, LoadoutResult, LoadoutSelector, LoadoutSetup, LoadoutSource,
+    Platform, StateStore,
 };
 use napi::Env;
 use napi::bindgen_prelude::{Object, PromiseRaw};
@@ -443,9 +446,7 @@ impl NativeLoadoutPreview {
 
     #[napi(catch_unwind)]
     pub fn lifecycle(&self) -> NativeLifecyclePreview {
-        NativeLifecyclePreview {
-            inner: Arc::new(self.inner.lifecycle().clone()),
-        }
+        wrap_lifecycle_preview(self.inner.lifecycle().clone())
     }
 }
 
@@ -614,5 +615,139 @@ pub fn loadout_inspect<'env>(
         None,
         move || Ok(flyrail::inspect_loadout(&bundle_id, &location?, store)?),
         |_, observation| Ok(Built::new(observation, write_installation_observation)),
+    )
+}
+
+#[napi(object)]
+pub struct JsLoadoutActivationToken {
+    pub bundle_id: String,
+    pub context_digest: String,
+    pub activation_id: String,
+}
+
+fn activation_token_view(token: &LoadoutActivationToken) -> JsLoadoutActivationToken {
+    JsLoadoutActivationToken {
+        bundle_id: token.bundle_id().to_owned(),
+        context_digest: token.context_digest().to_owned(),
+        activation_id: token.activation_id().to_owned(),
+    }
+}
+
+fn write_activation<'env>(
+    env: &'env Env,
+    observation: &LoadoutActivationObservation,
+) -> napi::Result<Object<'env>> {
+    let mut object = Object::new(env)?;
+    object.set("phase", observation.phase().as_str())?;
+    object.set("token", observation.token().map(activation_token_view))?;
+    object.set("retainedAssets", path_texts(observation.retained_assets()))?;
+    object.set("error", write_target_error(env, observation.error())?)?;
+    Ok(object)
+}
+
+#[napi(
+    js_name = "loadoutInspectActivation",
+    catch_unwind,
+    ts_return_type = "Promise<NativeResult<LoadoutActivationObservationWire>>"
+)]
+pub fn loadout_inspect_activation<'env>(
+    env: &'env Env,
+    bundle_id: String,
+    location: &NativeModel,
+    store: &NativeStateStore,
+) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
+    let location = location_of(location);
+    let store = Arc::clone(&store.inner);
+    spawn_promise(
+        env,
+        None,
+        move || {
+            Ok(flyrail::inspect_loadout_activation(
+                &bundle_id, &location?, store,
+            )?)
+        },
+        |_, observation| Ok(Built::new(observation, write_activation)),
+    )
+}
+
+#[napi]
+pub struct NativeLoadoutConfirmationPreview {
+    inner: Arc<LoadoutConfirmationPreview>,
+}
+
+#[napi]
+impl NativeLoadoutConfirmationPreview {
+    #[napi(catch_unwind)]
+    pub fn lifecycle(&self) -> NativeLifecyclePreview {
+        NativeLifecyclePreview::confirmation(Arc::clone(&self.inner))
+    }
+}
+
+#[napi(
+    js_name = "loadoutPreviewConfirmation",
+    catch_unwind,
+    ts_return_type = "Promise<NativeResult<NativeLoadoutConfirmationPreview>>"
+)]
+pub fn loadout_preview_confirmation<'env>(
+    env: &'env Env,
+    token: JsLoadoutActivationToken,
+    location: &NativeModel,
+    store: &NativeStateStore,
+) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
+    let token =
+        LoadoutActivationToken::new(token.bundle_id, token.context_digest, token.activation_id);
+    let location = location_of(location);
+    let store = Arc::clone(&store.inner);
+    spawn_promise(
+        env,
+        None,
+        move || {
+            Ok(flyrail::preview_loadout_confirmation(
+                &token?, &location?, store,
+            )?)
+        },
+        |_, preview| {
+            Ok(NativeLoadoutConfirmationPreview {
+                inner: Arc::new(preview),
+            })
+        },
+    )
+}
+
+fn write_confirmation<'env>(
+    env: &'env Env,
+    result: &LoadoutConfirmationResult,
+) -> napi::Result<Object<'env>> {
+    let mut object = Object::new(env)?;
+    object.set(
+        "lifecycle",
+        write_installation_result(env, result.lifecycle())?,
+    )?;
+    object.set("activation", write_activation(env, result.activation())?)?;
+    Ok(object)
+}
+
+#[napi(
+    js_name = "loadoutApplyConfirmation",
+    catch_unwind,
+    ts_return_type = "Promise<NativeResult<{ lifecycle: InstallationResultWire; activation: LoadoutActivationObservationWire }>>"
+)]
+pub fn loadout_apply_confirmation<'env>(
+    env: &'env Env,
+    preview: &NativeLoadoutConfirmationPreview,
+    options: JsLoadoutLockOptions,
+    token: Option<&CancelToken>,
+) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
+    let preview = Arc::clone(&preview.inner);
+    mutation(
+        env,
+        token,
+        move || {
+            Ok(flyrail::apply_loadout_confirmation(
+                &preview,
+                duration_ms(options.lock_timeout_ms)?,
+            ))
+        },
+        write_confirmation,
     )
 }

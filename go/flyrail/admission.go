@@ -44,6 +44,50 @@ func readRecord[T stateRecord](ctx context.Context, st store.Store, key, tag str
 	return value, true, nil
 }
 
+func readInstallationIndex(ctx context.Context, st store.Store, key string, loadout bool) (*index, *TargetError) {
+	data, present, err := st.Read(ctx, key)
+	if err != nil {
+		return nil, storeFailure(err)
+	}
+	if !present {
+		return nil, nil
+	}
+	raw, err := parseState(data)
+	var recorded index
+	if err == nil {
+		tag, _ := raw.Get("type")
+		if stringOf(tag) == "LoadoutIndex" {
+			loadout = true
+			recorded, err = decodeParsedMetadata(raw, "LoadoutIndex", loadoutIndexFromState)
+		} else {
+			recorded, err = decodeParsedMetadata(raw, "Index", indexFromState)
+		}
+	}
+	if err == nil && string(encodeRecord(recorded)) != string(data) {
+		err = newValueError("record is not canonical")
+	}
+	if err != nil {
+		message := err.Error()
+		switch {
+		case loadout:
+			message = "Loadout activation index is invalid"
+		case message == "metadata record has the wrong type":
+			message = key + ": record has the wrong type"
+		default:
+			message = key + ": " + message
+		}
+		return nil, stateFailure(st, CodeInvalidState, message)
+	}
+	if indexKey(recorded.bundleID, recorded.contextDigest) != key {
+		message := "installation index context disagrees"
+		if loadout {
+			message = "Loadout activation index is invalid"
+		}
+		return nil, stateFailure(st, CodeInvalidState, message)
+	}
+	return &recorded, nil
+}
+
 // Pointer types are excluded so absence is only ever a nil *T.
 type storedRecord interface {
 	ResourceRef | receipt | index | journal | preparation

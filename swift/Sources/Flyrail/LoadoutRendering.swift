@@ -407,7 +407,7 @@ package struct LoadoutSourceRender {
             if let token = transport.bearerToken {
                 fields.append(("auth_env_var", .scalar(.text(token.name))))
             }
-            return try SemanticValue(object: fields)
+            return try SemanticValue(object: fields.sorted { utf8Less($0.0, $1.0) })
         case let .stdio(command):
             guard command.cwd == nil else {
                 throw problem("mcp-cwd", "Loadout cannot preserve the cwd of MCP server \(item.name)")
@@ -435,9 +435,10 @@ package struct LoadoutSourceRender {
                 }
             }
             return .object([
-                ("transport", .scalar(.text("stdio"))), ("command", .scalar(.text(program))),
                 ("args", .array(argv.dropFirst().map { .scalar(.text($0)) })),
+                ("command", .scalar(.text(program))),
                 ("env", .object(variables.map { ($0.0, .scalar(.text($0.1))) })),
+                ("transport", .scalar(.text("stdio"))),
             ])
         }
     }

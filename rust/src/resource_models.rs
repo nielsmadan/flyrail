@@ -400,6 +400,171 @@ impl ResourceRef {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoadoutActivationPhase {
+    Untracked,
+    Pending,
+    CleanupPending,
+    Confirmed,
+}
+
+impl LoadoutActivationPhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Untracked => "untracked",
+            Self::Pending => "pending",
+            Self::CleanupPending => "cleanup-pending",
+            Self::Confirmed => "confirmed",
+        }
+    }
+}
+
+impl FromStr for LoadoutActivationPhase {
+    type Err = ValueError;
+
+    fn from_str(value: &str) -> Result<Self, ValueError> {
+        match value {
+            "untracked" => Ok(Self::Untracked),
+            "pending" => Ok(Self::Pending),
+            "cleanup-pending" => Ok(Self::CleanupPending),
+            "confirmed" => Ok(Self::Confirmed),
+            _ => Err(ValueError::new(format!(
+                "'{value}' is not a valid LoadoutActivationPhase"
+            ))),
+        }
+    }
+}
+
+pub type Membership = Vec<(ResourceRef, Vec<String>)>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoadoutIndex {
+    index: Index,
+    activation_id: String,
+    phase: LoadoutActivationPhase,
+    retained: Membership,
+}
+
+impl LoadoutIndex {
+    pub(crate) fn new(
+        index: Index,
+        activation_id: String,
+        phase: LoadoutActivationPhase,
+        retained: Membership,
+        schema_version: i64,
+    ) -> Result<Self, ValueError> {
+        if schema_version != 1 {
+            return Err(ValueError::new("Loadout index schema must be 1"));
+        }
+        hexadecimal(&activation_id, 32)?;
+        if phase == LoadoutActivationPhase::Untracked {
+            return Err(ValueError::new("untracked is not a persisted phase"));
+        }
+        if phase != LoadoutActivationPhase::Pending && index.incomplete() {
+            return Err(ValueError::new(
+                "Loadout cleanup requires settled source state",
+            ));
+        }
+        if phase == LoadoutActivationPhase::Confirmed && !retained.is_empty() {
+            return Err(ValueError::new(
+                "confirmed Loadout index has retained claims",
+            ));
+        }
+        let mut previous = None;
+        let mut seen_claims = HashSet::new();
+        for (reference, ids) in &retained {
+            let path = crate::codec::posix_path(reference.destination());
+            if previous.is_some_and(|old| old >= path) {
+                return Err(ValueError::new(
+                    "retained destinations must be unique and ordered",
+                ));
+            }
+            previous = Some(path);
+            if ids.is_empty() || ids.iter().zip(ids.iter().skip(1)).any(|(a, b)| a > b) {
+                return Err(ValueError::new(
+                    "retained claims must be nonempty and ordered",
+                ));
+            }
+            for id in ids {
+                hexadecimal(id, 64)?;
+                if !seen_claims.insert(id) {
+                    return Err(ValueError::new("duplicate retained claim"));
+                }
+            }
+        }
+        let result = Self {
+            index,
+            activation_id,
+            phase,
+            retained,
+        };
+        let mut destinations = HashSet::new();
+        if !result
+            .resources()
+            .into_iter()
+            .all(|reference| destinations.insert(reference.destination()))
+        {
+            return Err(ValueError::new(
+                "Loadout index has conflicting resource kinds",
+            ));
+        }
+        Ok(result)
+    }
+
+    pub const fn index(&self) -> &Index {
+        &self.index
+    }
+
+    pub fn activation_id(&self) -> &str {
+        &self.activation_id
+    }
+
+    pub const fn phase(&self) -> LoadoutActivationPhase {
+        self.phase
+    }
+
+    pub fn retained(&self) -> &[(ResourceRef, Vec<String>)] {
+        &self.retained
+    }
+
+    pub(crate) fn resources(&self) -> Vec<&ResourceRef> {
+        let mut refs = self.index.resources();
+        refs.extend(self.retained.iter().map(|(reference, _)| reference));
+        refs.sort_by_key(|reference| crate::codec::posix_path(reference.destination()));
+        refs.dedup();
+        refs
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IndexRecord {
+    Source(Index),
+    Loadout(LoadoutIndex),
+}
+
+impl IndexRecord {
+    pub(crate) const fn index(&self) -> &Index {
+        match self {
+            Self::Source(index) => index,
+            Self::Loadout(record) => record.index(),
+        }
+    }
+
+    pub(crate) const fn loadout(&self) -> Option<&LoadoutIndex> {
+        match self {
+            Self::Source(_) => None,
+            Self::Loadout(record) => Some(record),
+        }
+    }
+
+    pub(crate) fn resources(&self) -> Vec<&ResourceRef> {
+        match self {
+            Self::Source(index) => index.resources(),
+            Self::Loadout(record) => record.resources(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preparation {
     resource: ResourceRef,
@@ -981,6 +1146,10 @@ impl Index {
 
     pub fn residual(&self) -> &[ResourceRef] {
         &self.residual
+    }
+
+    pub(crate) const fn incomplete(&self) -> bool {
+        self.pending.is_some() || self.previous.is_some() || !self.residual.is_empty()
     }
 
     pub const fn schema_version(&self) -> i64 {

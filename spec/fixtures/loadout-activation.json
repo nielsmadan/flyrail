@@ -1,0 +1,747 @@
+{
+  "schema_version": 1,
+  "location": {
+    "root": "home/setup",
+    "profile": "default",
+    "source_name": "local",
+    "source_path": "home/setup"
+  },
+  "files": {
+    "home/.config/loadout/config.toml": "source = '~/setup'\n",
+    "home/setup/loadout.toml": "[[source]]\nname = \"local\"\npath = \".\"\n[claude]\n",
+    "home/setup/mcp.toml": "# fixture user\n[user]\ntransport = \"stdio\"\ncommand = \"fixture-user\"\n",
+    "home/setup/.flyrail-assets/activation/foreign.txt": "Foreign sibling.\n"
+  },
+  "bundle_manifest": {
+    "schema_version": 2,
+    "id": "activation",
+    "version": "A",
+    "artifacts": [
+      {
+        "kind": "mcp",
+        "id": "review",
+        "name": "activation-review",
+        "transport": {
+          "kind": "stdio",
+          "command": {
+            "argv": [
+              "fixture-review",
+              {
+                "asset": "server",
+                "path": "server.txt"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "assets": [
+      {
+        "id": "server",
+        "family": "mcp",
+        "path": "server"
+      },
+      {
+        "id": "common",
+        "family": "mcp",
+        "path": "common"
+      }
+    ],
+    "dependencies": [
+      {
+        "dependent": "review",
+        "required": "server"
+      },
+      {
+        "dependent": "server",
+        "required": "common"
+      }
+    ]
+  },
+  "bundle_versions": {
+    "A": {
+      "server/server.txt": "runtime A\n",
+      "common/common.txt": "common runtime\n"
+    },
+    "B": {
+      "server/server.txt": "runtime B\n",
+      "common/common.txt": "common runtime\n"
+    },
+    "C": {
+      "server/server.txt": "runtime C\n",
+      "common/common.txt": "common runtime\n"
+    },
+    "D": {
+      "server/server.txt": "runtime D\n",
+      "common/common.txt": "common runtime\n"
+    }
+  },
+  "assets": {
+    "A": {
+      "path": "home/setup/.flyrail-assets/activation/server/9fc7d1afa2fdee02d7028e132addfcf298a8f7f7c02455b23f6bc78ccbc5a2d2",
+      "file": "server.txt",
+      "text": "runtime A\n",
+      "mode": 420
+    },
+    "B": {
+      "path": "home/setup/.flyrail-assets/activation/server/bbb39c81c8b165735de609b4bea17b791270e54572c580010d352714e03d8a79",
+      "file": "server.txt",
+      "text": "runtime B\n",
+      "mode": 420
+    },
+    "C": {
+      "path": "home/setup/.flyrail-assets/activation/server/dcdc0f68c1b846a919d212bdf2dcf108aab4ebe1e8ae5aa2fab697c116ef4960",
+      "file": "server.txt",
+      "text": "runtime C\n",
+      "mode": 420
+    },
+    "D": {
+      "path": "home/setup/.flyrail-assets/activation/server/607d106ab4e1d60e8f25f2f609695b5f140c5f9067bae6b3b89b484d0eba84cb",
+      "file": "server.txt",
+      "text": "runtime D\n",
+      "mode": 420
+    },
+    "common": {
+      "path": "home/setup/.flyrail-assets/activation/common/9d58ad765b79088b69af4f9cac4a1b621272b33bdb746cbf6b9aa272dd5482d9",
+      "file": "common.txt",
+      "text": "common runtime\n",
+      "mode": 420
+    },
+    "foreign": {
+      "path": "home/setup/.flyrail-assets/activation/foreign.txt",
+      "text": "Foreign sibling.\n",
+      "mode": 420
+    }
+  },
+  "diagnostics": {
+    "wrong-scope": {
+      "code": "conflict",
+      "message": "Loadout activation token belongs to another installation scope",
+      "path": null,
+      "errno": null
+    },
+    "untracked": {
+      "code": "conflict",
+      "message": "Loadout activation is untracked",
+      "path": null,
+      "errno": null
+    },
+    "stale": {
+      "code": "concurrent_change",
+      "message": "Loadout activation token is stale",
+      "path": null,
+      "errno": null
+    },
+    "invalid-index": {
+      "code": "invalid_state",
+      "message": "Loadout activation index is invalid",
+      "path": "{store}",
+      "errno": null
+    },
+    "recovery": {
+      "code": "recovery_needed",
+      "message": "Recover the Loadout installation and observe activation again",
+      "path": null,
+      "errno": null
+    },
+    "invalid-claim": {
+      "code": "invalid_state",
+      "message": "Loadout activation claim disagrees with recorded ownership",
+      "path": "{asset}",
+      "errno": null
+    },
+    "missing-receipt": {
+      "code": "invalid_state",
+      "message": "recorded ownership receipt is missing; restore metadata before retrying",
+      "path": "{asset}",
+      "errno": null
+    },
+    "modified": {
+      "code": "modified",
+      "message": "Loadout activation requires intact owned content",
+      "path": "{asset}",
+      "errno": null
+    },
+    "direct-mutation": {
+      "code": "conflict",
+      "message": "Use the Loadout lifecycle to mutate this installation",
+      "path": "{store}",
+      "errno": null
+    },
+    "scope-ownership": {
+      "code": "conflict",
+      "message": "This bundle already owns the resource through another installation scope",
+      "path": "{asset}",
+      "errno": null
+    },
+    "mutable-runtime-dependency": {
+      "code": "unsupported",
+      "message": "A retained Loadout runtime depends on a mutable source claim",
+      "path": "{asset}",
+      "errno": null
+    },
+    "immutable-retained": {
+      "code": "conflict",
+      "message": "Loadout retained runtime assets are immutable",
+      "path": "{asset}",
+      "errno": null
+    },
+    "preparation-cas": {
+      "code": "concurrent_change",
+      "message": "{preparation_key}: state changed",
+      "path": "{store}",
+      "errno": null
+    },
+    "index-cas": {
+      "code": "concurrent_change",
+      "message": "{index_key}: state changed",
+      "path": "{store}",
+      "errno": null
+    }
+  },
+  "records": [
+    {
+      "name": "legacy-index",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "Index",
+      "error": null,
+      "utf8": "{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"}\n"
+    },
+    {
+      "name": "settled-pending",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": null,
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "interrupted-source-with-retention",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": null,
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"previous\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"residual\":[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"}],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "cleanup-in-progress",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": null,
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"cleanup-pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "removed-pending",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": null,
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":null,\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "confirmed-tombstone",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": null,
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":null,\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"confirmed\"},\"retained\":[],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "unknown-field",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1,\"unexpected\":null},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "missing-retained",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "wrong-envelope-schema",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":2},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "boolean-envelope-schema",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":true},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "uppercase-nonce",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "short-nonce",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "untracked-phase",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"untracked\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "plain-phase",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":\"pending\",\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "confirmed-with-retained",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"confirmed\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "cleanup-with-source-pending",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"cleanup-pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "retained-order",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "duplicate-retained-destination",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "duplicate-retained-claim",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\",\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "retained-claim-order",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"0000000000000000000000000000000000000000000000000000000000000000\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "empty-retained-entry",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "contradictory-resource-kind",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"tree\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "duplicate-field",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1,\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "missing-final-lf",
+      "key": "index/activation/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": null,
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}"
+    },
+    {
+      "name": "wrong-context-key",
+      "key": "index/activation/0000000000000000000000000000000000000000000000000000000000000000",
+      "decode": "LoadoutIndex",
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    },
+    {
+      "name": "wrong-bundle-key",
+      "key": "index/another/644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b",
+      "decode": "LoadoutIndex",
+      "error": "invalid-index",
+      "utf8": "{\"fields\":{\"activation_id\":\"0123456789abcdef0123456789abcdef\",\"index\":{\"fields\":{\"bundle_id\":\"activation\",\"context_digest\":\"644835b68fb73ab0e3641b0db0c2586f04b2ec8116c9345955c645f1b160167b\",\"current\":{\"fields\":{\"bundle_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"membership\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]]],\"render_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"version\":\"B\"},\"type\":\"Generation\"},\"pending\":null,\"previous\":null,\"residual\":[],\"schema_version\":2},\"type\":\"Index\"},\"phase\":{\"enum\":\"LoadoutActivationPhase\",\"value\":\"pending\"},\"retained\":[[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/old/a\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"d5d1f591b31c5ca982e5324a5199341c477aa9d710d1698dac71389f585dcc89\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/é\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"70fdbcccf8444ab18bd3b3f530f0b879f7e9549074d883594b97d2a37a656e1c\"]],[{\"fields\":{\"destination\":{\"path\":\"/fixture/activation/setup/.flyrail-assets/activation/shared/中\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"document\"},\"schema_version\":2},\"type\":\"ResourceRef\"},[\"2b311353f73a0652d167e7a6f22e02aab1cb72eca7868ad6b963889342d7727e\"]]],\"schema_version\":1},\"type\":\"LoadoutIndex\"}\n"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "retention-and-reuse",
+      "steps": [
+        {"action": "inspect", "same": "all", "expect": {"status": null, "error": null, "phase": "untracked", "token": null, "activation_error": null, "retained": [], "source": null, "assets": ["foreign"]}},
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first-A", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "first-A", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "first-A", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "first-A", "same": "all", "expect": {"status": "unchanged", "error": null, "phase": "confirmed", "token": "first-A", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "B", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first-B", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "confirm", "token": "first-A", "same": "all", "expect": {"status": "failed", "error": "stale", "phase": "pending", "token": "first-B", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "apply", "bundle": "B", "same": "all", "expect": {"status": "unchanged", "error": null, "phase": "pending", "token": "first-B", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "second-A", "activation_error": null, "retained": ["A", "B", "common"], "source": "A", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "confirm", "token": "first-A", "same": "all", "expect": {"status": "failed", "error": "stale", "phase": "pending", "token": "second-A", "activation_error": null, "retained": ["A", "B", "common"], "source": "A", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "confirm", "token": "second-A", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "second-A", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "remove-inputs"},
+        {"action": "remove", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "removal", "activation_error": null, "retained": ["A", "common"], "source": null, "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "removal", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "removal", "activation_error": null, "retained": [], "retired": ["A", "common"], "source": null, "assets": ["foreign"]}},
+        {"action": "confirm", "token": "removal", "same": "all", "expect": {"status": "unchanged", "error": null, "phase": "confirmed", "token": "removal", "activation_error": null, "retained": [], "retired": ["A", "common"], "source": null, "assets": ["foreign"]}}
+      ]
+    },
+    {
+      "name": "legacy-migration",
+      "steps": [
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "before-legacy", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "legacy-index"},
+        {"action": "inspect", "same": "all", "expect": {"status": null, "error": null, "phase": "untracked", "token": null, "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "before-legacy", "same": "all", "expect": {"status": "failed", "error": "untracked", "phase": "untracked", "token": null, "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "A", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "migration", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "migration", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "migration", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}}
+      ]
+    },
+    {
+      "name": "resume-committed-cleanup",
+      "steps": [
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "B", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "second", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "confirm", "token": "second", "fault": "final-index", "expect": {"status": "partial", "error": "index-cas", "phase": "cleanup-pending", "token": "second", "activation_error": null, "retained": ["common"], "stored_retained": ["A", "common"], "retired": ["A"], "source": "B", "assets": ["B", "common", "foreign"]}},
+        {"action": "inspect", "same": "all", "expect": {"status": null, "error": null, "phase": "cleanup-pending", "token": "second", "activation_error": null, "retained": ["common"], "stored_retained": ["A", "common"], "retired": ["A"], "source": "B", "assets": ["B", "common", "foreign"]}},
+        {"action": "recover", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "second", "activation_error": null, "retained": [], "source": "B", "assets": ["B", "common", "foreign"]}},
+        {"action": "confirm", "token": "second", "same": "all", "expect": {"status": "unchanged", "error": null, "phase": "confirmed", "token": "second", "activation_error": null, "retained": [], "source": "B", "assets": ["B", "common", "foreign"]}},
+        {"action": "remove", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "removal", "activation_error": null, "retained": ["B", "common"], "source": null, "assets": ["B", "common", "foreign"]}},
+        {"action": "confirm", "token": "removal", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "removal", "activation_error": null, "retained": [], "source": null, "assets": ["foreign"]}}
+      ]
+    },
+    {
+      "name": "retry-partial-cleanup",
+      "steps": [
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "remove-inputs"},
+        {"action": "remove", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "removal", "activation_error": null, "retained": ["A", "common"], "source": null, "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "removal", "fault": "second-retirement", "expect": {"status": "partial", "error": ["preparation-cas", "common"], "phase": "cleanup-pending", "token": "removal", "activation_error": null, "retained": ["common"], "stored_retained": ["A", "common"], "retired": ["A"], "source": null, "assets": ["common", "foreign"]}},
+        {"action": "recover", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "cleanup-pending", "token": "removal", "activation_error": null, "retained": ["common"], "stored_retained": ["common"], "retired": ["A"], "source": null, "assets": ["common", "foreign"]}},
+        {"action": "confirm", "token": "removal", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "removal", "activation_error": null, "retained": [], "retired": ["A", "common"], "source": null, "assets": ["foreign"]}},
+        {"action": "confirm", "token": "removal", "same": "all", "expect": {"status": "unchanged", "error": null, "phase": "confirmed", "token": "removal", "activation_error": null, "retained": [], "source": null, "assets": ["foreign"]}}
+      ]
+    },
+    {
+      "name": "new-update-after-cleanup-failure",
+      "steps": [
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "B", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "second", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "confirm", "token": "second", "fault": "final-index", "expect": {"status": "partial", "error": "index-cas", "phase": "cleanup-pending", "token": "second", "activation_error": null, "retained": ["common"], "stored_retained": ["A", "common"], "retired": ["A"], "source": "B", "assets": ["B", "common", "foreign"]}},
+        {"action": "apply", "bundle": "C", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "third", "activation_error": null, "retained": ["B", "common"], "source": "C", "assets": ["B", "C", "common", "foreign"]}},
+        {"action": "confirm", "token": "second", "same": "all", "expect": {"status": "failed", "error": "stale", "phase": "pending", "token": "third", "activation_error": null, "retained": ["B", "common"], "source": "C", "assets": ["B", "C", "common", "foreign"]}},
+        {"action": "confirm", "token": "third", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "third", "activation_error": null, "retained": [], "source": "C", "assets": ["C", "common", "foreign"]}}
+      ]
+    },
+    {
+      "name": "interrupted-source-does-not-expose-token",
+      "steps": [
+        {"action": "apply", "bundle": "A", "fault": "final-index", "expect": {"status": "partial", "error": "index-cas", "phase": "pending", "nonce": "interrupted", "token": null, "activation_error": "recovery", "retained": [], "source": "incomplete", "pending": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "inspect", "same": "all", "expect": {"status": null, "error": null, "phase": "pending", "nonce": "interrupted", "token": null, "activation_error": "recovery", "retained": [], "source": "incomplete", "pending": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "settled", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "confirm", "token": "settled", "same": "resources", "expect": {"status": "applied", "error": null, "phase": "confirmed", "token": "settled", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}}
+      ]
+    },
+    {
+      "name": "retained-ownership-errors",
+      "steps": [
+        {"action": "apply", "bundle": "A", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "first", "activation_error": null, "retained": [], "source": "A", "assets": ["A", "common", "foreign"]}},
+        {"action": "apply", "bundle": "B", "expect": {"status": "applied", "error": null, "phase": "pending", "token": "second", "activation_error": null, "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "modify-asset", "asset": "A", "text": "external edit\n"},
+        {"action": "confirm", "token": "second", "same": "all", "expect": {"status": "failed", "error": ["modified", "A"], "phase": "pending", "nonce": "second", "token": null, "activation_error": ["modified", "A"], "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}},
+        {"action": "restore-asset", "asset": "A"},
+        {"action": "remove-receipt", "asset": "A"},
+        {"action": "confirm", "token": "second", "same": "all", "expect": {"status": "failed", "error": ["missing-receipt", "A"], "phase": "pending", "nonce": "second", "token": null, "activation_error": ["missing-receipt", "A"], "retained": ["A", "common"], "source": "B", "assets": ["A", "B", "common", "foreign"]}}
+      ]
+    },
+    {
+      "name": "carry-forward-interrupted-publications",
+      "server_names": {
+        "A": "activation-a",
+        "B": "activation-b",
+        "C": "activation-c",
+        "D": "activation-d"
+      },
+      "steps": [
+        {
+          "action": "apply",
+          "bundle": "A",
+          "expect": {
+            "status": "applied",
+            "error": null,
+            "phase": "pending",
+            "token": "first",
+            "activation_error": null,
+            "retained": [],
+            "source": "A",
+            "assets": [
+              "A",
+              "common",
+              "foreign"
+            ]
+          }
+        },
+        {
+          "action": "apply",
+          "bundle": "B",
+          "fault": "final-index",
+          "expect": {
+            "status": "partial",
+            "error": "index-cas",
+            "phase": "pending",
+            "token": null,
+            "activation_error": "recovery",
+            "retained": [
+              "A",
+              "common"
+            ],
+            "source": "incomplete",
+            "assets": [
+              "A",
+              "B",
+              "common",
+              "foreign"
+            ],
+            "nonce": "interrupted-b",
+            "current": "A",
+            "previous": [
+              "A"
+            ],
+            "pending": "B",
+            "residual": [
+              "common",
+              "A",
+              "B",
+              "source"
+            ]
+          }
+        },
+        {
+          "action": "apply",
+          "bundle": "C",
+          "fault": "second-retirement",
+          "same": "mcp",
+          "expect": {
+            "status": "partial",
+            "error": [
+              "preparation-cas",
+              "C"
+            ],
+            "phase": "pending",
+            "token": null,
+            "activation_error": "recovery",
+            "retained": [
+              "A",
+              "B",
+              "common"
+            ],
+            "source": "incomplete",
+            "assets": [
+              "A",
+              "B",
+              "common",
+              "foreign"
+            ],
+            "nonce": "interrupted-c",
+            "current": "A",
+            "previous": [
+              "A",
+              "B"
+            ],
+            "pending": "C",
+            "residual": [
+              "common",
+              "A",
+              "B",
+              "C",
+              "source"
+            ],
+            "unpublished": [
+              "C",
+              "source"
+            ],
+            "published": "B"
+          }
+        },
+        {
+          "action": "apply",
+          "bundle": "D",
+          "fault": "second-retirement",
+          "same": "mcp",
+          "expect": {
+            "status": "partial",
+            "error": [
+              "preparation-cas",
+              "C"
+            ],
+            "phase": "pending",
+            "token": null,
+            "activation_error": "recovery",
+            "retained": [
+              "A",
+              "B",
+              "common"
+            ],
+            "source": "incomplete",
+            "assets": [
+              "A",
+              "B",
+              "common",
+              "foreign"
+            ],
+            "nonce": "interrupted-d",
+            "current": "A",
+            "previous": [
+              "A",
+              "B"
+            ],
+            "pending": "D",
+            "residual": [
+              "common",
+              "A",
+              "B",
+              "C",
+              "D",
+              "source"
+            ],
+            "unpublished": [
+              "D",
+              "source"
+            ],
+            "published": "B"
+          }
+        },
+        {
+          "action": "recover",
+          "same": "all",
+          "expect": {
+            "status": "unchanged",
+            "error": null,
+            "phase": "pending",
+            "token": null,
+            "activation_error": "recovery",
+            "retained": [
+              "A",
+              "B",
+              "common"
+            ],
+            "source": "incomplete",
+            "assets": [
+              "A",
+              "B",
+              "common",
+              "foreign"
+            ],
+            "nonce": "interrupted-d",
+            "current": "A",
+            "previous": [
+              "A",
+              "B"
+            ],
+            "pending": "D",
+            "residual": [
+              "common",
+              "A",
+              "B",
+              "C",
+              "D",
+              "source"
+            ],
+            "unpublished": [
+              "D",
+              "source"
+            ],
+            "published": "B"
+          }
+        },
+        {
+          "action": "apply",
+          "bundle": "D",
+          "expect": {
+            "status": "applied",
+            "error": null,
+            "phase": "pending",
+            "token": "settled",
+            "activation_error": null,
+            "retained": [
+              "A",
+              "B",
+              "common"
+            ],
+            "source": "D",
+            "assets": [
+              "A",
+              "B",
+              "D",
+              "common",
+              "foreign"
+            ]
+          }
+        },
+        {
+          "action": "remove",
+          "expect": {
+            "status": "applied",
+            "error": null,
+            "phase": "pending",
+            "token": "removal",
+            "activation_error": null,
+            "retained": [
+              "A",
+              "B",
+              "D",
+              "common"
+            ],
+            "source": null,
+            "assets": [
+              "A",
+              "B",
+              "D",
+              "common",
+              "foreign"
+            ]
+          }
+        },
+        {
+          "action": "confirm",
+          "token": "removal",
+          "expect": {
+            "status": "applied",
+            "error": null,
+            "phase": "confirmed",
+            "token": "removal",
+            "activation_error": null,
+            "retained": [],
+            "source": null,
+            "assets": [
+              "foreign"
+            ],
+            "retired": [
+              "A",
+              "B",
+              "D",
+              "common"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

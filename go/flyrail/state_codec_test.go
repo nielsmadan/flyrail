@@ -99,6 +99,8 @@ func decodeAs(typeName string, data []byte) ([]byte, error) {
 		return roundTrip(data, generationFromState)
 	case "Index":
 		return roundTrip(data, indexFromState)
+	case "LoadoutIndex":
+		return roundTrip(data, loadoutIndexFromState)
 	case "Journal":
 		return roundTrip(data, journalFromState)
 	case "Preparation":
