@@ -2565,8 +2565,8 @@ mod tests {
                 &locks,
                 &plans,
                 None,
-                &IndexRecord::Source(pending.clone()),
-                &IndexRecord::Source(completed.clone()),
+                &IndexRecord::Source(pending),
+                &IndexRecord::Source(completed),
                 &[],
             )
             .expect("transaction outcome");

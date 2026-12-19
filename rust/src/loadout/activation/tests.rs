@@ -948,7 +948,7 @@ fn repeated_interrupted_admissions_protect_the_published_source_claim() {
                     .contains("[server-d]")
             );
         }
-        let removal = preview_loadout_removal(ID, first.location(), fixture.store.clone(), false)
+        let removal = preview_loadout_removal(ID, first.location(), fixture.store, false)
             .expect("source-free removal");
         publish(&removal);
         assert_eq!(fs::read(&path).expect("foreign MCP content"), FOREIGN_MCP);
