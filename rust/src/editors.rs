@@ -1184,15 +1184,8 @@ fn edit_sections(
                     let Some(installed) = installed else {
                         return Err(ValueError::new("selection is missing"));
                     };
-                    let selection = ownership_for(
-                        request.claim(),
-                        None,
-                        installed,
-                        current.clone(),
-                        old.clone(),
-                        status,
-                        b"",
-                    )?;
+                    let selection =
+                        ownership_for(request.claim(), None, installed, current, old, status, b"")?;
                     upsert_owned(&mut owned, request.claim(), selection);
                 }
             }
@@ -2725,13 +2718,12 @@ mod tests {
         let key: Vec<String> = record
             .get("key")
             .and_then(Json::as_array)
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .map(|item| item.as_str().expect("member key").to_owned())
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         Member::new(identity, key)
     }
 
@@ -3059,7 +3051,7 @@ mod tests {
                     })
                     .collect();
                 let result = edit_document(
-                    Some(observed.clone()),
+                    Some(observed),
                     &requests,
                     installed.ownership(),
                     installed.provenance(),
@@ -3170,7 +3162,7 @@ mod tests {
                     .as_slice()
                 )
             );
-            let renamed = SectionContent::new("renamed", "newer\n", Some(pair.clone())).expect("s");
+            let renamed = SectionContent::new("renamed", "newer\n", Some(pair)).expect("s");
             let second = update_section(&first, &renamed, after_of(&first));
             assert_eq!(
                 second
@@ -3235,8 +3227,7 @@ mod tests {
         for prefix_newline in ["\n", "\r\n", "\r"] {
             for newline in ["\n", "\r\n", "\r"] {
                 let pair = SectionBoundaries::new("START", "END").expect("pair");
-                let content =
-                    SectionContent::new("x", "generated\n", Some(pair.clone())).expect("s");
+                let content = SectionContent::new("x", "generated\n", Some(pair)).expect("s");
                 let prefix = format!("before{prefix_newline}").into_bytes();
                 let suffix = format!("after{prefix_newline}").into_bytes();
                 let raw = [

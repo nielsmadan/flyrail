@@ -1897,7 +1897,7 @@ mod tests {
             let plan = plan(
                 &store,
                 &reference,
-                before.clone(),
+                before,
                 after,
                 Some(old.clone()),
                 next.clone(),
@@ -2053,7 +2053,7 @@ mod tests {
                 &reference,
                 before,
                 revision(b"after\n"),
-                Some(old.clone()),
+                Some(old),
                 receipt(&reference, '1'),
             );
             let guard =

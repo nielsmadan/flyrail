@@ -310,15 +310,13 @@ pub fn parse_document(src: &str) -> Result<Container, ValueError> {
             break;
         };
         let dotted = key.as_ref().is_some_and(|key| key.dotted);
-        if dotted || !merge_whitespace(&mut root.body, &item) {
-            let key = key.clone();
-            let item = item.clone();
-            if let Err(error) = root.append(key, item, true) {
-                scanner.pos = start;
-                scanner.line = line;
-                scanner.line_start = line_start;
-                return Err(scanner.parse_error(error.message()));
-            }
+        if (dotted || !merge_whitespace(&mut root.body, &item))
+            && let Err(error) = root.append(key, item, true)
+        {
+            scanner.pos = start;
+            scanner.line = line;
+            scanner.line_start = line_start;
+            return Err(scanner.parse_error(error.message()));
         }
     }
     while !scanner.end() {
@@ -1542,10 +1540,7 @@ impl Container {
         index: usize,
         parsed: bool,
     ) -> Result<(), ValueError> {
-        let name = key
-            .as_ref()
-            .map(|key| key.name().to_owned())
-            .unwrap_or_default();
+        let name = key.as_ref().map_or_default(|key| key.name().to_owned());
         let (current_kind_table, existing_super, existing_dotted, last_table_key_is_entry) = {
             let Some(entry) = self.body.get(index) else {
                 return Err(dup_error(&name));
@@ -1589,11 +1584,9 @@ impl Container {
                             return Err(dup_error(&name));
                         };
                         for entry in entries {
-                            last_member.body.append(
-                                entry.key.clone(),
-                                entry.item.clone(),
-                                parsed,
-                            )?;
+                            last_member
+                                .body
+                                .append(entry.key.clone(), entry.item, parsed)?;
                         }
                         return Ok(());
                     }
@@ -1626,7 +1619,7 @@ impl Container {
                             for entry in entries {
                                 existing_table.body.append(
                                     entry.key.clone(),
-                                    entry.item.clone(),
+                                    entry.item,
                                     parsed,
                                 )?;
                             }
@@ -4210,8 +4203,7 @@ impl TomlDocument {
                 None => 0,
             };
             let tables: Vec<Table> = current
-                .map(|located| Self::tables_of(located).into_iter().cloned().collect())
-                .unwrap_or_default();
+                .map_or_default(|located| Self::tables_of(located).into_iter().cloned().collect());
             return self.put_fragments(path, node, current_kind, fragmented, &tables);
         }
         match last {
@@ -4320,8 +4312,7 @@ impl TomlDocument {
                     Self::append_gap(&mut node, &gap);
                     let indent = current_item
                         .trivia()
-                        .map(|trivia| trivia.indent.clone())
-                        .unwrap_or_default();
+                        .map_or_default(|trivia| trivia.indent.clone());
                     if let Some(trivia) = node.trivia_mut() {
                         trivia.indent = indent;
                     }

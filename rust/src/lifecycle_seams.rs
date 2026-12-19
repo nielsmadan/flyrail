@@ -204,8 +204,7 @@ fn transaction_directories(destination: &Path, target: &InstallationTarget) -> V
     let staged = target
         .store()
         .staging_directory()
-        .map(|staging| listing(&staging))
-        .unwrap_or_default();
+        .map_or_default(|staging| listing(&staging));
     let mut entries = beside.chain(staged).collect::<Vec<_>>();
     entries.sort();
     entries

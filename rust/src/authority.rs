@@ -800,7 +800,7 @@ mod tests {
                 .expect("claim identity");
             let claim =
                 claim_vector(kind, selector).unwrap_or_else(|error| panic!("{name}: {error}"));
-            let authority = ResourceAuthority::unchecked(destination.clone());
+            let authority = ResourceAuthority::unchecked(destination);
             let actual = claim
                 .identity(&authority)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));

@@ -372,7 +372,7 @@ impl DirectorySource {
             validate_relative_path(&child_name, "source name")?;
             let entry_path = format!("{relative}/{child_name}");
             let root_path = if root_relative.is_empty() {
-                child_name.clone()
+                child_name
             } else {
                 format!("{root_relative}/{child_name}")
             };

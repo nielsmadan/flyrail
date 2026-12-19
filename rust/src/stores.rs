@@ -375,8 +375,7 @@ impl DirectoryStore {
         private_directory(&self.records)?;
         let name = path
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().into_owned());
         let temporary = self
             .records
             .join(format!(".{name}.{}.tmp", temporary_suffix()));
