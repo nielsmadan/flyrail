@@ -1,5 +1,5 @@
 {
-  "originHash" : "51ca0cbc002f7a4aba701e0a9a6b30b29ff272b75494c50a594cb999db750e60",
+  "originHash" : "2356f7c6d67e6f81120b27ad98b20968f6aaf70b10bd6e169cbf7a204b645b25",
   "pins" : [
     {
       "identity" : "swift-docc-plugin",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system",
       "state" : {
-        "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
-        "version" : "1.9.0"
+        "revision" : "97add3185a407c9c2a8b5a09578c49bda2706dba",
+        "version" : "1.9.1"
       }
     }
   ],
