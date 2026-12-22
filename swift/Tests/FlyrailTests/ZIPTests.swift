@@ -83,7 +83,7 @@ func ZIPParserReadsZIP64Metadata() throws {
 }
 
 @Test
-func ZIPParserRejectsCorruptionFlagsMismatchesAndOverlaps() throws {
+func ZIPParserRejectsCorruptionFlagsMismatchesAndOverlaps() {
     let base = validZIP()
     #expect(throws: FlyrailValueError.self) {
         _ = try ZIPArchive(data: Data(base.dropLast()), limits: .default)
@@ -120,7 +120,7 @@ func ZIPParserRejectsCorruptionFlagsMismatchesAndOverlaps() throws {
 }
 
 @Test
-func ZIPSourcesRejectTraversalCollisionsNULAndSpecialEntries() throws {
+func ZIPSourcesRejectTraversalCollisionsNULAndSpecialEntries() {
     let manifest = Data(
         #"{"schema_version":1,"id":"tiny","version":"1","skills":[{"name":"a","path":"a"}]}"#.utf8,
     )
@@ -202,7 +202,7 @@ func ZIPSourceTraversesDeepSelectedTreesWithoutRebuildingPrefixes() throws {
 }
 
 @Test
-func ZIPParserEnforcesEveryLimitBeforeAllocation() throws {
+func ZIPParserEnforcesEveryLimitBeforeAllocation() {
     let archive = validZIP()
     #expect(throws: FlyrailValueError.self) {
         _ = try ZIPArchive(

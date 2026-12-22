@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 @Test
-func strictJSONRejectsDuplicatesAndMalformedInput() throws {
+func strictJSONRejectsDuplicatesAndMalformedInput() {
     let rejected = [
         #"{"a":1,"a":2}"#,
         #"{"a":{"b":1,"b":2}}"#,

@@ -30,7 +30,7 @@ func configurationFixturesMatchDigestsAndReconstruction() throws {
 }
 
 @Test
-func configurationManifestRejectsUnknownAndDuplicateFields() throws {
+func configurationManifestRejectsUnknownAndDuplicateFields() {
     let source =
         #"{"schema_version":2,"id":"team","version":"1","artifacts":[{"kind":"instruction","id":"guide","text":"Hello"}]}"#
     for invalid in [
@@ -91,7 +91,7 @@ func sectionBoundariesRecognizeCRLFWithoutNormalizingText() throws {
 }
 
 @Test
-func HTTPTransportValidatesBracketedHostsAndNetlocNormalization() throws {
+func HTTPTransportValidatesBracketedHostsAndNetlocNormalization() {
     for url in [
         "http://[::1]/",
         "https://[2001:db8::1]:443/path",

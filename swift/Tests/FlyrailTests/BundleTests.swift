@@ -131,7 +131,7 @@ func memoryBundlesInferDirectoriesAndRejectCollisions() throws {
 }
 
 @Test
-func schemaOneManifestValidationIsStrict() throws {
+func schemaOneManifestValidationIsStrict() {
     let valid = #"{"schema_version":1,"id":"team","version":"1","skills":[{"name":"review","path":"review"}]}"#
     let rejected = [
         valid.replacingOccurrences(of: #""id":"team""#, with: #""id":"team","id":"team""#),

@@ -39,7 +39,7 @@ func hookRequestsAndResponsesAreClosedAndCanonical() throws {
 }
 
 @Test
-func hookJSONRejectsReservedDuplicateAndDeepObjects() throws {
+func hookJSONRejectsReservedDuplicateAndDeepObjects() {
     for source in [
         #"{"__proto__":{}}"#,
         #"{"same":1,"same":2}"#,
