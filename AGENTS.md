@@ -19,7 +19,7 @@ release automation.
 
 The root Justfile delegates to implemented languages. Each language releases
 independently from `<language>/scripts/release.json` through `just release
-<language>`; `just release-all` previews them all, confirms once and runs each release with
+<language>`; `just release all` previews them all, confirms once and runs each release with
 `--yes`, one commit and tag per language (GitHub starts no workflows when more than three tags
 are pushed at once). Release workflows validate tags and publish GitHub releases with `curtains ci`
 from the pinned `nielsmadan/curtaincall` action, selecting the language's policy with `--config`;
