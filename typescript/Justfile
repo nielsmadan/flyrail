@@ -93,3 +93,6 @@ lock:
     cargo update --manifest-path native/Cargo.toml -p napi-derive --precise 3.7.0
     cargo update --manifest-path native/Cargo.toml -p napi --precise 3.16.1
     cargo update --manifest-path native/Cargo.toml -p napi-derive-backend --precise 7.0.0
+
+lock-engine:
+    cargo update --manifest-path native/Cargo.toml -p flyrail

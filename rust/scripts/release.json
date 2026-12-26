@@ -16,13 +16,18 @@
         "rust/Cargo.toml",
         "rust/examples/filesystem/Cargo.toml",
         "rust/examples/packaged/Cargo.toml",
-        "rust/Cargo.lock"
+        "rust/Cargo.lock",
+        "typescript/native/Cargo.lock"
       ],
       "commands": [
         ["{python}", "rust/scripts/prepare_release.py", "{version}"],
-        ["just", "-f", "rust/Justfile", "lock"]
+        ["just", "-f", "rust/Justfile", "lock"],
+        ["just", "-f", "typescript/Justfile", "lock-engine"]
       ],
-      "checks": [["{python}", "rust/scripts/package_qa.py"]],
+      "checks": [
+        ["{python}", "rust/scripts/package_qa.py"],
+        ["{python}", "-I", "-B", "typescript/scripts/check_cargo_lock.py"]
+      ],
       "message": "chore: release Rust {version}"
     }
   ],
