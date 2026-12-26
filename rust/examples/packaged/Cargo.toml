@@ -13,7 +13,7 @@ name = "flyrail-checksum"
 path = "src/main.rs"
 
 [dependencies]
-flyrail = { version = "0.1.0", path = "../.." }
+flyrail = { version = "0.2.0", path = "../.." }
 serde_json = "1"
 sha2 = "0.11.0"
 

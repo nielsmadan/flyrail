@@ -7,6 +7,17 @@ configuration bundle labels and shared format schema versions.
 Don't edit this file by hand or add an `Unreleased` section; `curtains` refuses to release while
 one is present.
 
+## 0.2.0 - 2026-12-26
+
+### Features
+
+- Add cancellable lock waits to the Rust crate
+- Add Loadout activation confirmation
+
+### Fixes
+
+- Bound zip member inflation and harden TypeScript argument checks
+
 ## [0.1.0] - 2026-11-26
 
 
