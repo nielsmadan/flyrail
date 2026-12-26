@@ -13,9 +13,9 @@ updates:
     assignees:
       - "nielsmadan"
     ignore:
-      # 0.15.2 reports column 0 for parse errors at end of input
+      # 0.15.2 and 0.15.3 report column 0 for parse errors at end of input (#58)
       - dependency-name: "tomlkit"
-        versions: ["0.15.2"]
+        versions: ["0.15.2", "0.15.3"]
     groups:
       non-breaking:
         patterns:
