@@ -1,0 +1,6 @@
+/.github/CODEOWNERS @nielsmadan
+/.github/workflows/release-*.yml @nielsmadan
+/go/scripts/release.json @nielsmadan
+/python/scripts/release.json @nielsmadan
+/rust/scripts/release.json @nielsmadan
+/swift/scripts/release.json @nielsmadan
