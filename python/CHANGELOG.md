@@ -7,6 +7,17 @@ configuration bundle labels and shared format schema versions.
 Don't edit this file by hand or add an `Unreleased` section; `curtains` refuses to release while
 one is present.
 
+## 0.7.0 - 2026-12-26
+
+### Features
+
+- Add Loadout activation confirmation
+
+### Fixes
+
+- Package the rust crate where the release workflow expects it
+- Build with go 1.27.5
+
 ## [0.6.0] - 2026-12-02
 
 
