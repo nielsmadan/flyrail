@@ -77,6 +77,7 @@ LANGUAGE_RELEASES = [
             "rust/examples/filesystem/Cargo.toml",
             "rust/examples/packaged/Cargo.toml",
             "rust/Cargo.lock",
+            "typescript/native/Cargo.lock",
         ],
     ),
     (
