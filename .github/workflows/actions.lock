@@ -114,6 +114,8 @@ dependencies:
         commit: 'sha1-0095974aee23a164162192d9346f176457395788'
         owner_id: 701154
         repo_id: 1418051787
+        uses:
+            - 'actions/setup-python@v7.1.0'
     'oven-sh/setup-bun@v2.2.0':
         ref: 'v2.2.0'
         commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'
