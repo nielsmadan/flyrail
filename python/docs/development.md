@@ -175,7 +175,7 @@ SwiftFormat and SwiftLint pins live once, in the
 
 [Dependabot](../../.github/dependabot.yml) groups weekly updates per ecosystem, with a
 7-day cooldown: Python under `/python`, Cargo under `/rust`, Go modules under `/go`, npm under `/typescript`, Cargo under `/typescript/native`, Swift
-packages at the root, and GitHub Actions. Its action bump pull requests update the lockfile; run `gh actions-lock` after
+packages at the root, and GitHub Actions, and tracks weekly Rust toolchain updates (`rust-toolchain.toml`) at the root with the same 7-day cooldown. Its action bump pull requests update the lockfile; run `gh actions-lock` after
 adding a workflow or an action. Keep Hatchling's build and dev pins consistent. Update the uv,
 actionlint, SwiftFormat and SwiftLint versions and checksums explicitly; they are
 embedded tool versions, separate from action versions.
