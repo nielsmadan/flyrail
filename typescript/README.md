@@ -20,8 +20,9 @@ exposes is bound, except host-implemented stores and store locks (see
 
 ## Building from a checkout
 
-The build needs Rust 1.99.0 (selected by the repository's `rust-toolchain.toml`),
-Node.js with npm, and [just](https://github.com/casey/just). From `typescript/`:
+The build needs the Rust toolchain selected by the repository's
+`rust-toolchain.toml`, Node.js with npm, and
+[just](https://github.com/casey/just). From `typescript/`:
 
 ```sh
 just setup         # npm ci

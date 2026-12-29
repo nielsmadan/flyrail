@@ -71,7 +71,8 @@ tests on both supported operating systems.
 Workflow actions are commit-pinned. [Dependabot](../../.github/dependabot.yml)
 groups weekly Cargo updates under `/rust`, Python updates under `/python`, Go
 module updates under `/go`, Swift package updates at the root, and GitHub
-Actions updates separately. The root
+Actions updates separately, and tracks weekly Rust toolchain updates
+(`rust-toolchain.toml`) at the root. The root
 [lefthook](../../lefthook.yml) runs the shared fast gate and Rustfmt/Clippy checks
 before each commit and each touched component's release preflight through
 `curtains run` (which must be on PATH) before each push, without installing or

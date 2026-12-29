@@ -19,7 +19,7 @@ the `unit` and `smoke` projects stay in `just check`.
 | Node.js    | `>=24.14` (`engines.node`); CI pins 24.21.0                                   |
 | npm        | 11.19.0 in CI, with the committed `package-lock.json`                         |
 | Bun        | 1.4.2, the minimum `just bun-smoke` and the package QA run (use `bun run`)    |
-| Rust       | 1.99.0 from the root `rust-toolchain.toml`                                    |
+| Rust       | Pinned in the root `rust-toolchain.toml`                                      |
 | TypeScript | 6.0.3, the newest release inside typescript-eslint 8.74.0's peer range (<6.1) |
 
 Node 24.14 fixed threadsafe-function teardown, which every pool result relies
