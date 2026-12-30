@@ -574,7 +574,7 @@ def test_swift_release_workflow_runs_swift_gates_and_publishes_notes() -> None:
     assert '"$RELEASE_TAG" Package.swift >> "$GITHUB_OUTPUT"' in workflow_step(
         verify, "Validate package metadata"
     )
-    assert "uses: ./.github/actions/setup-swift-tools" in verify
+    assert "uses: $/.github/actions/setup-swift-tools" in verify
     gates = "\n".join(
         workflow_step(verify, name)
         for name in ("Run full release gates", "Run integration gates", "Verify extracted package")
