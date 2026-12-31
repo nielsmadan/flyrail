@@ -163,11 +163,14 @@ extension ResourceTransaction {
     }
 
     static func cleanDirectories(
-        _ journal: SubtreeJournal, directory: ResourcePath, committed: Bool, seam: NativeTransactionSeam,
+        _ journal: SubtreeJournal, directory: ResourcePath, committed: Bool?,
+        seam: NativeTransactionSeam,
     ) throws {
-        let removed = try committed ? journal.pruned : publishedDirectories(journal, directory: directory)
-        for node in removed.reversed() {
-            try? NativeTransactionIO.removeRecordedDirectory(journal.resource.destination, node: node)
+        if let committed {
+            let removed = try committed ? journal.pruned : publishedDirectories(journal, directory: directory)
+            for node in removed.reversed() {
+                try? NativeTransactionIO.removeRecordedDirectory(journal.resource.destination, node: node)
+            }
         }
         for (index, node) in journal.created.enumerated() {
             try clean(

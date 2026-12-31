@@ -324,20 +324,23 @@ func publishedDirectories(recorded subtreeJournal, directory string) ([]node, *T
 // Removing the backup directory first marks a rollback that passed its checks.
 func cleanupDirectories(ctx context.Context, st store.Store, recorded subtreeJournal, directory string) *TargetError {
 	backup := pathx.Join(directory, "backup")
-	if err := sysx.Rmdir(backup); err != nil && !notFound(err) {
+	err := sysx.Rmdir(backup)
+	if err != nil && !notFound(err) {
 		return ioFailure(err, backup)
 	}
-	current, failed := readReceipt(ctx, st, recorded.resource)
-	if failed != nil {
-		return failed
-	}
-	unneeded := recorded.pruned
-	if current == nil || !sameRecord(*current, recorded.receipt) {
-		if unneeded, failed = publishedDirectories(recorded, directory); failed != nil {
+	if err == nil {
+		current, failed := readReceipt(ctx, st, recorded.resource)
+		if failed != nil {
 			return failed
 		}
+		unneeded := recorded.pruned
+		if current == nil || !sameRecord(*current, recorded.receipt) {
+			if unneeded, failed = publishedDirectories(recorded, directory); failed != nil {
+				return failed
+			}
+		}
+		removeCreated(recorded.resource, unneeded)
 	}
-	removeCreated(recorded.resource, unneeded)
 	for index, item := range recorded.created {
 		if failed := cleanStaged(ctx, createdDirectoryPath(directory, index), item.asRoot()); failed != nil {
 			return failed

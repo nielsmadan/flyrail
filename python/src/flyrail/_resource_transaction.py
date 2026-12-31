@@ -733,12 +733,16 @@ def cleanup(store: StateStore, journal: AnyJournal) -> None:
     for item in moves:
         _clean(item.vault, (item.backup, item.before))
     if isinstance(journal, SubtreeJournal):
-        with suppress(FileNotFoundError):
+        try:
             (directory / "backup").rmdir()
-        committed = _receipt(store, journal) == journal.receipt
-        _remove_created(
-            journal.resource, journal.pruned if committed else _published(journal, directory)
-        )
+            removed_backup = True
+        except FileNotFoundError:
+            removed_backup = False
+        if removed_backup:
+            committed = _receipt(store, journal) == journal.receipt
+            _remove_created(
+                journal.resource, journal.pruned if committed else _published(journal, directory)
+            )
         for index, node in enumerate(journal.created):
             _clean(_created_path(directory, index), (_as_root(node),))
     for item in moves:

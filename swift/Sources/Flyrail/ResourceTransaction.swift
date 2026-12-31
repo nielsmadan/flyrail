@@ -207,9 +207,13 @@ package enum ResourceTransaction {
             try clean(item.vault, expected: [item.backup, item.before], seam: seam)
         }
         if let container = journal.container {
-            try removeDirectory(TransactionLayout.backupDirectory(directory), ignoringFailures: false)
-            let current = try StateRecords.receipt(store, journal.resource.destination)
-            try cleanDirectories(container, directory: directory, committed: current == journal.receipt, seam: seam)
+            let removedBackup = try removeDirectory(
+                TransactionLayout.backupDirectory(directory), ignoringFailures: false,
+            )
+            let committed: Bool? = try removedBackup
+                ? StateRecords.receipt(store, journal.resource.destination) == journal.receipt
+                : nil
+            try cleanDirectories(container, directory: directory, committed: committed, seam: seam)
         }
         for item in moves {
             try clean(item.stage, expected: [item.staged, item.published], seam: seam)
@@ -456,12 +460,14 @@ extension ResourceTransaction {
         }
     }
 
-    private static func removeDirectory(_ path: ResourcePath, ignoringFailures: Bool) throws {
-        guard try NativeFilesystem.withName(path.platformBytes, { Darwin.rmdir($0) }) != 0 else { return }
+    @discardableResult
+    private static func removeDirectory(_ path: ResourcePath, ignoringFailures: Bool) throws -> Bool {
+        guard try NativeFilesystem.withName(path.platformBytes, { Darwin.rmdir($0) }) != 0 else { return true }
         let code = errno
         if code != ENOENT, !ignoringFailures {
             throw nativeIO(code, path: path)
         }
+        return false
     }
 
     static func ensurePrivateStorage(_ directory: ResourcePath) throws {

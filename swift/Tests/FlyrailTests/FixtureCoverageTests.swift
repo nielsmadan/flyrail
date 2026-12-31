@@ -9,7 +9,7 @@ private let fixtureCaseCounts = [
         "transactions": 9, "capabilities": 7, "preparations": 1,
     ],
     "containers": [
-        "records": 15, "lifecycles": 21, "recoveries": 44, "preparations": 5, "whole_recoveries": 9,
+        "records": 15, "lifecycles": 21, "recoveries": 45, "preparations": 5, "whole_recoveries": 9,
     ],
     "edits": ["cases": 27, "invalid": 6],
     "hooks": ["cases": 58],

@@ -85,8 +85,10 @@ path is now a link or a file, cleanup skips it without reading it. Recovery and
 removal of an installation finish a committed `SubtreeJournal` even when the
 container has become unsafe, then report the unsafe path.
 
-Cleanup deletes the backups first. A rollback that is interrupted after that resumes
-its cleanup, also when another writer has since created the container again.
+Cleanup deletes the backups first. Only the pass that removes `backup` prunes
+recorded directories; when `backup` is already absent, cleanup leaves candidate
+empty directories in place and finishes removing private transaction data, also
+when another writer has since created the container again.
 
 Inspection reads only the recorded skills. A skill of another bundle that cannot be
 read, for example because it contains a link or an unsupported extended attribute, is
