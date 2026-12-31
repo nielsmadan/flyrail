@@ -310,6 +310,8 @@ package enum StateCodec {
         "LoadoutIndex": decoder(LoadoutIndex.self),
         "LoadoutActivationPhase": decoder(LoadoutActivationPhase.self),
         "Journal": decoder(Journal.self),
+        "SubtreeJournal": decoder(SubtreeJournal.self),
+        "SubtreeChange": decoder(SubtreeChange.self),
         "Preparation": decoder(Preparation.self),
     ]
 }

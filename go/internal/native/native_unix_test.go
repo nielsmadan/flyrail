@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -348,6 +349,49 @@ func TestTransactionEntriesFindsCaseAliasedFences(t *testing.T) {
 	file := filepath.Join(tree, "nested", "file.md")
 	_, err = TransactionEntries(file)
 	expectUnsafe(t, err, "whole-tree resource must be a directory", file)
+}
+
+func TestSubtreeTransactionEntriesReadsOnlyTheSelectedSubtrees(t *testing.T) {
+	root := tempRoot(t)
+	inside := filepath.Join(root, "team", "review", "nested", ".flyrail-deadbeef.txn")
+	beside := filepath.Join(root, "team", ".flyrail-deadbeef.txn")
+	for _, path := range []string{inside, beside, filepath.Join(root, "other", ".flyrail-deadbeef.txn")} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, link := range []string{filepath.Join(root, "dangling"), filepath.Join(root, "other", "dangling")} {
+		if err := os.Symlink("missing", link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := SubtreeTransactionEntries(root, []string{"absent/skill", "team/review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(entries)
+	if want := []string{beside, inside}; !slices.Equal(entries, want) {
+		t.Fatalf("SubtreeTransactionEntries = %q, want %q", entries, want)
+	}
+}
+
+func TestSubtreeTransactionEntriesRefusesUnsafeSelectedPaths(t *testing.T) {
+	root := tempRoot(t)
+	link, file := filepath.Join(root, "link"), filepath.Join(root, "file")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file, "x", 0o600)
+	for _, test := range []struct{ name, subtree, message, path string }{
+		{"selected link", "link", "resource links and special files are unsupported: " + link, link},
+		{"link above", "link/skill", "resource links and special files are unsupported: " + link, link},
+		{"file above", "file/skill", "skill container path must be a directory", file},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := SubtreeTransactionEntries(root, []string{test.subtree})
+			expectUnsafe(t, err, test.message, test.path)
+		})
+	}
 }
 
 func TestManagedSpellingRefusesAmbiguousStateRoots(t *testing.T) {

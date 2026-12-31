@@ -3,6 +3,7 @@ package flyrail
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -136,8 +137,7 @@ func sameCapture(a, b *ancestor) bool {
 }
 
 // Captures each ancestor twice and refuses one that changed in between.
-func captureAncestors(path string) ([]ancestor, *TargetError) {
-	parents := parentPaths(path)
+func captureParents(parents []string) ([]ancestor, *TargetError) {
 	first := make([]*ancestor, 0, len(parents))
 	for _, parent := range parents {
 		captured, failed := captureAncestor(parent)
@@ -164,20 +164,25 @@ func captureAncestors(path string) ([]ancestor, *TargetError) {
 	return result, nil
 }
 
+func captureAncestors(path string) ([]ancestor, *TargetError) {
+	return captureParents(parentPaths(path))
+}
+
 func resourceAncestors(destination string, paths ...string) ([]ancestor, *TargetError) {
-	var result []ancestor
-	for _, path := range append([]string{destination}, paths...) {
-		items, failed := captureAncestors(path)
-		if failed != nil {
-			return nil, failed
-		}
-		for _, item := range items {
-			if !slices.ContainsFunc(result, item.equal) {
-				result = append(result, item)
+	parents := parentPaths(destination)
+	seen := make(map[string]bool, len(parents))
+	for _, parent := range parents {
+		seen[parent] = true
+	}
+	for _, path := range paths {
+		for _, parent := range parentPaths(path) {
+			if !seen[parent] {
+				seen[parent] = true
+				parents = append(parents, parent)
 			}
 		}
 	}
-	return result, nil
+	return captureParents(parents)
 }
 
 func readFile(path string, before sysx.Metadata, limit int64, opened func(string)) ([]byte, *TargetError) {
@@ -236,14 +241,9 @@ type childEntry struct {
 }
 
 func directoryChildren(path string, expected sysx.Metadata, limit int) ([]childEntry, *TargetError) {
-	names, opened, err := sysx.ReadDirNamesNoFollow(path, limit)
-	switch {
-	case errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR):
-		return nil, revisionChanged(path)
-	case err != nil:
-		return nil, ioFailure(err, path)
-	case opened.Dev != expected.Dev || opened.Ino != expected.Ino || !opened.IsDir():
-		return nil, revisionChanged(path)
+	names, failed := listNames(path, expected, limit)
+	if failed != nil {
+		return nil, failed
 	}
 	children := make([]childEntry, 0, len(names))
 	for _, name := range names {
@@ -278,8 +278,16 @@ type observation struct {
 	nodes      []node
 	signatures map[string]sysx.Metadata
 	totalBytes int64
+	leading    map[string]selection
+	occupied   map[string]bool
 	security   func(path string) ([]byte, *TargetError)
 	opened     func(path string)
+}
+
+type selection struct {
+	names   []string
+	present []string
+	others  bool
 }
 
 func (w *observation) securityOf(path string) ([]byte, *TargetError) {
@@ -289,41 +297,79 @@ func (w *observation) securityOf(path string) ([]byte, *TargetError) {
 	return securityOf(path, false)
 }
 
-func (w *observation) visit(path, relative string, depth int) *TargetError {
+type visitedNode struct {
+	metadata sysx.Metadata
+	security []byte
+}
+
+func (w *observation) enter(path, relative string, depth int) (*visitedNode, *TargetError) {
 	if len(w.nodes) >= maxResourceNodes || depth > maxResourceDepth {
-		return limitFailure("resource exceeds the node limit", path)
+		return nil, limitFailure("resource exceeds the node limit", path)
 	}
 	metadata, err := sysx.LstatMetadata(path)
 	if notFound(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return ioFailure(err, path)
+		return nil, ioFailure(err, path)
 	}
 	if failed := managedMetadata(metadata, path); failed != nil {
-		return failed
+		return nil, failed
 	}
 	w.signatures[path] = metadata
 	if metadata.Mode&0o7000 != 0 {
-		return failure(CodeUnsafePath, "special permission bits are unsupported", path)
+		return nil, failure(CodeUnsafePath, "special permission bits are unsupported", path)
 	}
 	descriptor, failed := w.securityOf(path)
 	if failed != nil {
-		return failed
+		return nil, failed
 	}
 	var data []byte
 	if !metadata.IsDir() {
 		if data, failed = readFile(path, metadata, min(maxResourceFileBytes, maxResourceTotalBytes-w.totalBytes), w.opened); failed != nil {
-			return failed
+			return nil, failed
 		}
 		w.totalBytes += int64(len(data))
 	}
 	observed, err := newNode(relative, data, !metadata.IsDir(), metadataIdentity(metadata, 0o777), descriptor)
 	if err != nil {
-		return failure(CodeInvalidState, err.Error(), path)
+		return nil, failure(CodeInvalidState, err.Error(), path)
 	}
 	w.nodes = append(w.nodes, observed)
-	if metadata.IsDir() {
+	return &visitedNode{metadata: metadata, security: descriptor}, nil
+}
+
+func (w *observation) leave(path string, visited visitedNode) *TargetError {
+	current, err := sysx.LstatMetadata(path)
+	if err != nil {
+		return ioFailure(err, path)
+	}
+	if current != visited.metadata {
+		return failure(CodeConcurrentChange, "path changed during inspection", path)
+	}
+	again, failed := w.securityOf(path)
+	if failed != nil {
+		return failed
+	}
+	if string(again) != string(visited.security) {
+		return failure(CodeConcurrentChange, "security metadata changed", path)
+	}
+	return nil
+}
+
+func joinRelative(relative, name string) string {
+	if relative == "" {
+		return name
+	}
+	return relative + "/" + name
+}
+
+func (w *observation) visit(path, relative string, depth int) *TargetError {
+	visited, failed := w.enter(path, relative, depth)
+	if failed != nil || visited == nil {
+		return failed
+	}
+	if metadata := visited.metadata; metadata.IsDir() {
 		children, failed := directoryChildren(path, metadata, maxResourceNodes-len(w.nodes))
 		if failed != nil {
 			return failed
@@ -332,11 +378,7 @@ func (w *observation) visit(path, relative string, depth int) *TargetError {
 			return limitFailure("resource exceeds the node limit", path)
 		}
 		for _, child := range children {
-			childRelative := child.name
-			if relative != "" {
-				childRelative = relative + "/" + child.name
-			}
-			if failed := w.visit(child.path, childRelative, depth+1); failed != nil {
+			if failed := w.visit(child.path, joinRelative(relative, child.name), depth+1); failed != nil {
 				return failed
 			}
 		}
@@ -348,21 +390,94 @@ func (w *observation) visit(path, relative string, depth int) *TargetError {
 			return failure(CodeConcurrentChange, "directory entries changed", path)
 		}
 	}
-	current, err := sysx.LstatMetadata(path)
-	if err != nil {
-		return ioFailure(err, path)
+	return w.leave(path, *visited)
+}
+
+func listNames(path string, expected sysx.Metadata, limit int) ([]string, *TargetError) {
+	names, opened, err := sysx.ReadDirNamesNoFollow(path, limit)
+	switch {
+	case errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR):
+		return nil, revisionChanged(path)
+	case err != nil:
+		return nil, ioFailure(err, path)
+	case opened.Dev != expected.Dev || opened.Ino != expected.Ino || !opened.IsDir():
+		return nil, revisionChanged(path)
 	}
-	if current != metadata {
-		return failure(CodeConcurrentChange, "path changed during inspection", path)
+	return names, nil
+}
+
+func selectEntries(path string, expected sysx.Metadata, names []string) (selection, *TargetError) {
+	mismatch := func(name string) *TargetError {
+		return failure(CodeUnsafePath, "managed directory spelling mismatch", pathx.Join(path, name))
 	}
-	again, failed := w.securityOf(path)
+	wanted := make(map[string]string, len(names))
+	for _, name := range names {
+		key := portablePathKey(name)
+		if known, found := wanted[key]; found && known != name {
+			return selection{}, mismatch(name)
+		}
+		wanted[key] = name
+	}
+	entries, failed := listNames(path, expected, math.MaxInt-1)
+	if failed != nil {
+		return selection{}, failed
+	}
+	slices.Sort(entries)
+	var present []string
+	matched := make(map[string]bool, len(names))
+	for _, entry := range entries {
+		if !utf8.ValidString(entry) {
+			continue
+		}
+		name, found := wanted[portablePathKey(entry)]
+		switch {
+		case !found:
+			continue
+		case matched[name]:
+			return selection{}, failure(CodeUnsafePath, "portable filename collision", pathx.Join(path, entry))
+		case entry != name:
+			return selection{}, mismatch(name)
+		}
+		matched[name] = true
+		present = append(present, name)
+	}
+	return selection{names: names, present: present, others: len(entries) > len(present)}, nil
+}
+
+func (w *observation) visitLeading(path, relative string, selectors []string, depth int) *TargetError {
+	visited, failed := w.enter(path, relative, depth)
+	if failed != nil || visited == nil {
+		return failed
+	}
+	if !visited.metadata.IsDir() {
+		if relative != "" {
+			return failure(CodeUnsafePath, "expected a directory", path)
+		}
+		return w.leave(path, *visited)
+	}
+	below := map[string][]string{}
+	for _, selector := range selectors {
+		name, rest, _ := strings.Cut(selector, "/")
+		below[name] = append(below[name], rest)
+	}
+	listing, failed := selectEntries(path, visited.metadata, slices.Sorted(maps.Keys(below)))
 	if failed != nil {
 		return failed
 	}
-	if string(again) != string(descriptor) {
-		return failure(CodeConcurrentChange, "security metadata changed", path)
+	for _, name := range listing.present {
+		child := pathx.Join(path, name)
+		if below[name][0] == "" {
+			failed = w.visit(child, joinRelative(relative, name), depth+1)
+		} else {
+			failed = w.visitLeading(child, joinRelative(relative, name), below[name], depth+1)
+		}
+		if failed != nil {
+			return failed
+		}
 	}
-	return nil
+	w.leading[relative] = listing
+	w.occupied[relative] = listing.others
+	return w.leave(path, *visited)
 }
 
 func nodePath(path string, item node) string {
@@ -381,7 +496,7 @@ func revisionChanged(path string) *TargetError {
 	return failure(CodeConcurrentChange, "path changed during inspection", path)
 }
 
-func verifyObserved(path string, observed revision, signatures map[string]sysx.Metadata) *TargetError {
+func verifyObserved(path string, observed revision, signatures map[string]sysx.Metadata, leading map[string]selection) *TargetError {
 	if len(observed.nodes) == 0 {
 		_, err := sysx.LstatMetadata(path)
 		switch {
@@ -425,6 +540,16 @@ func verifyObserved(path string, observed revision, signatures map[string]sysx.M
 			}
 			if string(data) != string(item.data) {
 				return failure(CodeConcurrentChange, "file changed while reading", selected)
+			}
+			continue
+		}
+		if recorded, partial := leading[item.path]; partial {
+			current, failed := selectEntries(selected, metadata, recorded.names)
+			if failed != nil {
+				return failed
+			}
+			if !slices.Equal(current.present, recorded.present) {
+				return failure(CodeConcurrentChange, "selected directory entries changed", selected)
 			}
 			continue
 		}
@@ -481,42 +606,143 @@ func sameOptionalMetadata(a, b *sysx.Metadata) bool {
 	return *a == *b
 }
 
+type resourceView struct {
+	revision revision
+	occupied map[string]bool
+}
+
 func observe(path string) (revision, *TargetError) {
+	view, failed := observeWith(path, func(walk *observation) *TargetError { return walk.visit(path, "", 0) })
+	return view.revision, failed
+}
+
+func requireOneSpelling(root string, selectors []string) *TargetError {
+	spellings := map[string]string{}
+	for _, selector := range selectors {
+		for _, path := range ancestors(selector) {
+			key := portablePathKey(path)
+			if known, found := spellings[key]; found && known != path {
+				return failure(CodeUnsafePath, "managed directory spelling mismatch", pathx.Join(root, path))
+			}
+			spellings[key] = path
+		}
+	}
+	return nil
+}
+
+func observeContainer(root string, selectors []string) (resourceView, *TargetError) {
+	selected := outermost(selectors)
+	if failed := requireOneSpelling(root, selected); failed != nil {
+		return resourceView{}, failed
+	}
+	return observeWith(root, func(walk *observation) *TargetError { return walk.visitLeading(root, "", selected, 0) })
+}
+
+func observeResource(reference ResourceRef, selectors []string) (resourceView, *TargetError) {
+	if reference.Kind == ResourceSkillContainer {
+		return observeContainer(reference.Destination, selectors)
+	}
+	observed, failed := observe(reference.Destination)
+	return resourceView{revision: observed}, failed
+}
+
+func observeWith(path string, visit func(*observation) *TargetError) (resourceView, *TargetError) {
 	parents, failed := captureAncestors(path)
 	if failed != nil {
-		return revision{}, failed
+		return resourceView{}, failed
 	}
 	initial, failed := optionalLstat(path)
 	if failed != nil {
-		return revision{}, failed
+		return resourceView{}, failed
 	}
-	walk := observation{signatures: map[string]sysx.Metadata{}}
-	if failed := walk.visit(path, "", 0); failed != nil {
-		return revision{}, failed
+	walk := observation{signatures: map[string]sysx.Metadata{}, leading: map[string]selection{}, occupied: map[string]bool{}}
+	if failed := visit(&walk); failed != nil {
+		return resourceView{}, failed
 	}
 	final, failed := optionalLstat(path)
 	if failed != nil {
-		return revision{}, failed
+		return resourceView{}, failed
 	}
 	if !sameOptionalMetadata(initial, final) {
-		return revision{}, revisionChanged(path)
+		return resourceView{}, revisionChanged(path)
 	}
 	current, failed := captureAncestors(path)
 	if failed != nil {
-		return revision{}, failed
+		return resourceView{}, failed
 	}
 	if !ancestorsEqual(current, parents) {
-		return revision{}, failure(CodeConcurrentChange, "resource ancestor changed", path)
+		return resourceView{}, failure(CodeConcurrentChange, "resource ancestor changed", path)
 	}
-	slices.SortFunc(walk.nodes, func(a, b node) int { return strings.Compare(a.path, b.path) })
-	observed, err := newRevision(walk.nodes)
+	observed, err := orderedRevision(walk.nodes)
 	if err != nil {
-		return revision{}, failure(CodeInvalidState, err.Error(), path)
+		return resourceView{}, failure(CodeInvalidState, err.Error(), path)
 	}
-	if failed := verifyObserved(path, observed, walk.signatures); failed != nil {
-		return revision{}, failed
+	if failed := verifyObserved(path, observed, walk.signatures, walk.leading); failed != nil {
+		return resourceView{}, failed
 	}
-	return observed, nil
+	return resourceView{revision: observed, occupied: walk.occupied}, nil
+}
+
+func orderedRevision(nodes []node) (revision, error) {
+	return newRevision(slices.SortedFunc(slices.Values(nodes), func(a, b node) int { return strings.Compare(a.path, b.path) }))
+}
+
+func ordinaryDirectory(path string) (bool, *TargetError) {
+	metadata, err := sysx.LstatMetadata(path)
+	switch {
+	case notFound(err) || errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil:
+		return false, ioFailure(err, path)
+	}
+	return metadata.IsDir(), nil
+}
+
+// Looks at no path below a link or file on the way from root.
+func isRecordedDirectory(root string, recorded node) (bool, *TargetError) {
+	directories := []string{root}
+	if recorded.path != "" {
+		for _, name := range strings.Split(recorded.path, "/") {
+			directories = append(directories, pathx.Join(directories[len(directories)-1], name))
+		}
+	}
+	for _, directory := range directories {
+		if ordinary, failed := ordinaryDirectory(directory); failed != nil || !ordinary {
+			return false, failed
+		}
+	}
+	path := directories[len(directories)-1]
+	walk := observation{signatures: map[string]sysx.Metadata{}}
+	visited, failed := walk.enter(path, recorded.path, 0)
+	if failed == nil && visited != nil {
+		failed = walk.leave(path, *visited)
+	}
+	switch {
+	case failed != nil && (failed.Code == CodeUnsafePath || failed.Code == CodeUnsupported):
+		return false, nil
+	case failed != nil:
+		return false, failed
+	}
+	return visited != nil && walk.nodes[0].equal(recorded), nil
+}
+
+func removeEmpty(directory string) *TargetError {
+	err := sysx.Rmdir(directory)
+	if err == nil || notFound(err) || errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		return nil
+	}
+	return ioFailure(err, directory)
+}
+
+func requireResource(reference ResourceRef, selectors []string, expected revision) *TargetError {
+	actual, failed := observeResource(reference, selectors)
+	if failed != nil {
+		return failed
+	}
+	if !actual.revision.equal(expected) {
+		return failure(CodeConcurrentChange, "complete resource revision changed", reference.Destination)
+	}
+	return nil
 }
 
 func require(path string, expected revision) *TargetError {

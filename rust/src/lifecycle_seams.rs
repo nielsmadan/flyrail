@@ -7,25 +7,29 @@
 
 use crate::artifacts::{Artifact, Family, InstructionArtifact};
 use crate::bundle::Bundle;
+use crate::cancellation::{Cancellation, Cancelled, cancellable};
 use crate::configuration::{InstallationResult, InstallationTarget, LifecyclePreview};
 use crate::content::{Content, SectionContent, TreeContent};
-use crate::editors::Acquisition;
-use crate::lifecycle::{apply_preview, inspect_installation, preview, recover_installation, sync};
+use crate::editors::{Acquisition, EditStatus};
+use crate::lifecycle::{
+    apply_preview, inspect_installation, preview, recover_installation, remove, sync,
+};
 use crate::models::{BundleEntry, BundleIdentity, OperationStatus};
-use crate::observations::ErrorCode;
+use crate::observations::{ErrorCode, TargetError};
 use crate::rendered::{RenderedArtifact, RenderedBundle};
 use crate::resource_io::observe;
-use crate::resource_models::Preparation;
+use crate::resource_models::{Preparation, ResourceKind, ResourceRef};
 use crate::resource_plan::ResourcePlan;
-use crate::resource_transaction::set_fault;
+use crate::resource_transaction::{ResourceLockGuard, finish_committed, prepare, set_fault};
 use crate::seam::{Hook, Seam, set_hook};
 use crate::state::{choose_transaction_directory, read_record, resource_key};
 use crate::stores::{DirectoryStore, MemoryStore};
 use crate::test_support::checkout_temp_dir;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -708,4 +712,304 @@ fn pins_known_window_a_held_descriptor_write_before_the_backup_unlink_is_lost() 
         !kept,
         "the documented descriptor window closed; update spec/transaction-protocol.md"
     );
+}
+
+fn skills(root: &Path, owner: &str, version: &str, names: &[&str]) -> (Bundle, RenderedBundle) {
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new(owner, version).expect("identity"),
+        [Artifact::Instruction(
+            InstructionArtifact::new("guide", "text").expect("instruction"),
+        )],
+        [],
+        [],
+    )
+    .expect("bundle");
+    let artifacts = names
+        .iter()
+        .map(|name| {
+            let data = format!("{name} {version}").into_bytes();
+            RenderedArtifact::new(
+                name.replace('/', "-"),
+                Family::Skills,
+                root.to_path_buf(),
+                Content::Tree(
+                    TreeContent::new([BundleEntry::file("SKILL.md", data).expect("entry")])
+                        .expect("tree"),
+                ),
+                Some((*name).to_owned()),
+                false,
+                Vec::new(),
+            )
+            .expect("artifact")
+        })
+        .collect::<Vec<_>>();
+    let rendered = RenderedBundle::new(artifacts, [], []).expect("rendered");
+    (bundle, rendered)
+}
+
+fn sync_skills(
+    root: &Path,
+    owner: &str,
+    version: &str,
+    names: &[&str],
+    target: &InstallationTarget,
+) -> InstallationResult {
+    let (bundle, rendered) = skills(root, owner, version, names);
+    sync(
+        &bundle,
+        &rendered,
+        target,
+        Acquisition::Conflict,
+        false,
+        Duration::ZERO,
+    )
+    .expect("sync")
+}
+
+fn skill_text(root: &Path, name: &str) -> String {
+    fs::read_to_string(root.join(name).join("SKILL.md")).expect("skill")
+}
+
+#[test]
+fn a_crash_between_two_skills_restores_both_and_the_created_directory() {
+    let tmp = checkout_temp_dir("seams-two-skills");
+    let root = tmp.join("skills");
+    let target = memory_target();
+    let first = sync_skills(&root, "team", "1", &["alpha", "beta"], &target);
+    assert_eq!(first.status(), OperationStatus::Applied, "{first:?}");
+    let receipt = record(&target, &root, "receipt");
+
+    let beta = root.join("beta");
+    let hook = at(
+        move |seam| matches!(seam, Seam::Rename { destination, done: false, .. } if *destination == beta),
+        crash,
+    );
+    interrupted(hook, || {
+        sync_skills(
+            &root,
+            "team",
+            "2",
+            &["alpha", "beta", "space/gamma"],
+            &target,
+        );
+    });
+    assert_eq!(skill_text(&root, "alpha"), "alpha 2");
+    assert!(!root.join("beta").exists());
+    assert!(root.join("space").is_dir());
+    symlink("missing", root.join("late")).expect("foreign link");
+
+    let result = recovered(&target);
+    assert_eq!(result.status(), OperationStatus::Applied, "{result:?}");
+    assert_eq!(skill_text(&root, "alpha"), "alpha 1");
+    assert_eq!(skill_text(&root, "beta"), "beta 1");
+    let mut entries = children(&root);
+    entries.sort();
+    assert_eq!(
+        entries,
+        ["alpha", "beta", "late"].map(|name| root.join(name))
+    );
+    assert_eq!(record(&target, &root, "receipt"), receipt);
+}
+
+#[test]
+fn recovery_finishes_a_committed_removal_before_it_reports_a_replaced_container() {
+    let tmp = checkout_temp_dir("seams-replaced-container");
+    let (root, outside) = (tmp.join("skills"), tmp.join("elsewhere"));
+    let target = memory_target();
+    sync_skills(&root, "team", "1", &["alpha"], &target);
+    interrupted(at(boundary("receipt-committed"), crash), || {
+        remove("team", &target, false, Duration::ZERO).expect("remove");
+    });
+    fs::remove_dir(&root).expect("empty container");
+    fs::create_dir(&outside).expect("outside");
+    symlink(&outside, &root).expect("replacement");
+
+    let result = recovered(&target);
+    let error = result.error().expect("unsafe container");
+    assert_eq!(error.code(), ErrorCode::UnsafePath);
+    assert_eq!(fs::read_link(&root).expect("retained link"), outside);
+    assert!(outside.is_dir());
+    assert_eq!(record(&target, &root, "journal"), None);
+    assert_eq!(record(&target, &root, "preparation"), None);
+
+    fs::remove_file(&root).expect("link");
+    assert_eq!(recovered(&target).error(), None);
+}
+
+#[test]
+fn a_cancelled_operation_leaves_a_committed_removal_for_recovery() {
+    let tmp = checkout_temp_dir("seams-cancelled-finish");
+    let root = tmp.join("skills");
+    let target = memory_target();
+    sync_skills(&root, "team", "1", &["alpha"], &target);
+    interrupted(at(boundary("receipt-committed"), crash), || {
+        remove("team", &target, false, Duration::ZERO).expect("remove");
+    });
+    let journal = record(&target, &root, "journal");
+    fs::remove_dir(&root).expect("empty container");
+    symlink("elsewhere", &root).expect("replacement");
+
+    let token = Cancellation::new();
+    let store = target.store();
+    let reference =
+        ResourceRef::new(root.clone(), ResourceKind::SkillContainer).expect("reference");
+    let outcome = cancellable(&token, || {
+        token.cancel();
+        finish_committed(store.as_ref(), &reference)
+    });
+    assert_eq!(outcome, Err(Cancelled));
+    assert_eq!(record(&target, &root, "journal"), journal);
+}
+
+#[test]
+fn inspection_reports_another_owners_damaged_skill_as_modified() {
+    let tmp = checkout_temp_dir("seams-damaged-neighbor");
+    let root = tmp.join("skills");
+    let target = memory_target();
+    sync_skills(&root, "first", "1", &["alpha"], &target);
+    sync_skills(&root, "second", "1", &["beta"], &target);
+    symlink("missing", root.join("alpha/link")).expect("damage");
+
+    let observed = inspect_installation("second", &target).expect("inspect");
+    assert!(observed.is_current(), "{observed:?}");
+    let statuses = observed.resources()[0]
+        .claims()
+        .iter()
+        .map(|claim| (claim.bundle_id(), claim.status()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        statuses,
+        BTreeMap::from([
+            ("first", EditStatus::Modified),
+            ("second", EditStatus::Current)
+        ])
+    );
+}
+
+#[test]
+fn publication_stops_when_the_container_becomes_a_link() {
+    let tmp = checkout_temp_dir("seams-linked-container");
+    let (root, outside) = (tmp.join("skills"), tmp.join("elsewhere"));
+    let moved = tmp.join("moved");
+    fs::create_dir(&root).expect("container");
+    fs::create_dir(&outside).expect("outside");
+    let target = memory_target();
+    let (container, linked, retained) = (root.clone(), outside.clone(), moved.clone());
+    let replace = at(boundary("subtree"), move || {
+        fs::rename(&container, &retained).expect("moved container");
+        symlink(&linked, &container).expect("replacement");
+    });
+    set_hook(Some(replace));
+    let result = sync_skills(&root, "team", "1", &["alpha", "beta"], &target);
+    set_hook(None);
+    assert_eq!(result.status(), OperationStatus::Incomplete, "{result:?}");
+    assert_eq!(children(&moved), [moved.join("alpha")]);
+    assert_eq!(children(&outside), [] as [PathBuf; 0]);
+}
+
+fn publication_rechecks_each_created_directory(replace: fn(&Path, &Path, &Path)) {
+    let tmp = checkout_temp_dir("seams-created-directories");
+    let (root, outside) = (tmp.join("skills"), tmp.join("elsewhere"));
+    fs::create_dir(&outside).expect("outside");
+    let target = memory_target();
+    let (first, directory) = (root.join("first"), tmp.to_path_buf());
+    set_hook(Some(Box::new(move |seam| {
+        if let Seam::Rename {
+            source,
+            destination,
+            done: true,
+        } = seam
+            && *destination == first
+        {
+            replace(&directory, source, destination);
+        }
+    })));
+    let result = sync_skills(&root, "team", "1", &["first/second/probe"], &target);
+    set_hook(None);
+    assert_eq!(result.status(), OperationStatus::Incomplete, "{result:?}");
+    assert!(tmp.join("moved").is_dir());
+    assert_eq!(children(&outside), [] as [PathBuf; 0]);
+    assert!(!root.join("first/second").exists());
+}
+
+#[test]
+fn publication_stops_when_a_created_directory_becomes_a_link() {
+    publication_rechecks_each_created_directory(|tmp, _, published| {
+        fs::rename(published, tmp.join("moved")).expect("moved directory");
+        symlink(tmp.join("elsewhere"), published).expect("replacement");
+    });
+}
+
+#[test]
+fn publication_stops_when_a_staged_directory_is_replaced() {
+    publication_rechecks_each_created_directory(|tmp, staged, _| {
+        let next = staged.with_file_name("directory-2");
+        fs::rename(&next, tmp.join("moved")).expect("moved directory");
+        fs::create_dir(&next).expect("replacement");
+    });
+}
+
+#[test]
+fn a_failed_journal_write_leaves_no_transaction_data() {
+    let tmp = checkout_temp_dir("seams-failed-journal");
+    let root = tmp.join("skills");
+    let target = directory_target(&tmp.join("state"));
+    set_fault(Some("journal"));
+    let result = sync_skills(&root, "team", "1", &["alpha", "beta"], &target);
+    set_fault(None);
+    assert_eq!(
+        result.error().map(TargetError::code),
+        Some(ErrorCode::IoError)
+    );
+    assert!(!root.exists());
+    assert_eq!(transaction_directories(&root, &target), [] as [PathBuf; 0]);
+    assert_eq!(record(&target, &root, "journal"), None);
+    assert_eq!(record(&target, &root, "preparation"), None);
+}
+
+#[test]
+fn an_interrupted_rollback_converges_when_its_directory_appears_again() {
+    let tmp = checkout_temp_dir("seams-interrupted-rollback");
+    let root = tmp.join("skills");
+    let target = memory_target();
+    interrupted(at(boundary("staging"), crash), || {
+        sync_skills(&root, "team", "1", &["alpha"], &target);
+    });
+    let staged =
+        |seam: &Seam<'_>| matches!(seam, Seam::Unlink(path) if parent_is(path, "subtree-0"));
+    interrupted(at(staged, crash), || {
+        recovered(&target);
+    });
+    assert!(!root.exists());
+    fs::create_dir(&root).expect("foreign directory");
+
+    let result = recovered(&target);
+    assert_eq!(result.error(), None);
+    assert_eq!(transaction_directories(&root, &target), [] as [PathBuf; 0]);
+    assert_eq!(record(&target, &root, "journal"), None);
+    assert!(root.is_dir());
+}
+
+#[test]
+fn a_failed_preparation_discards_every_staged_skill_and_directory() {
+    let tmp = checkout_temp_dir("seams-discarded-preparation");
+    let root = tmp.join("skills");
+    let target = directory_target(&tmp.join("state"));
+    let first = sync_skills(&root, "team", "1", &["alpha"], &target);
+    assert_eq!(first.status(), OperationStatus::Applied, "{first:?}");
+    let (bundle, rendered) = skills(&root, "team", "2", &["alpha", "space/beta"]);
+    let planned = preview(&bundle, &rendered, &target, Acquisition::Conflict, false).expect("plan");
+    let plan = &planned.resources()[0];
+    let store = target.store();
+    let guard = ResourceLockGuard::acquire(store.as_ref(), plan.resource(), Duration::ZERO)
+        .expect("resource lock");
+    set_fault(Some("journal"));
+    let prepared = prepare(store.as_ref(), plan, &guard);
+    set_fault(None);
+    assert_eq!(
+        prepared.map_err(|error| error.code()),
+        Err(ErrorCode::IoError)
+    );
+    assert_eq!(transaction_directories(&root, &target), [] as [PathBuf; 0]);
+    assert_eq!(record(&target, &root, "preparation"), None);
 }

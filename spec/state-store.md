@@ -56,7 +56,7 @@ Flyrail uses a fixed key scheme:
 - `resource/<destination-key>/authority` for a `ResourceRef`.
 - `resource/<destination-key>/receipt` for a `Receipt`.
 - `resource/<destination-key>/preparation` for a `Preparation`.
-- `resource/<destination-key>/journal` for a `Journal`.
+- `resource/<destination-key>/journal` for a `Journal` or `SubtreeJournal`.
 
 Lock names follow the same scheme: `index/<bundle-id>/<context-digest>` for an
 index, and `resource/<destination-key>` for a resource.

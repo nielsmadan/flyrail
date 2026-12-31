@@ -219,7 +219,8 @@ current staging location, for example after the store was copied rather than
 moved, recovery reports `RECOVERY_NEEDED` and touches nothing. Clear it by hand
 while holding the resource lock: delete the journal and preparation records,
 then remove the stale directory. A directory whose journal survives can hold the
-only copy of the original content in `backup/resource`; reconcile the
+only copy of the original content in `backup/resource`, or for skills in
+`backup/subtree-<n>`; reconcile the
 destination from it first. Continuing the recipe above:
 
 ```python
@@ -245,6 +246,37 @@ cannot reconstruct lost ownership or baselines. A pending first-install resource
 may legitimately have no receipt before its first commit. Valid retained receipts
 with no matching claims also remain usable, including after another index
 completed retirement at the shared authority.
+
+## Skills beside other content
+
+Installing, updating or removing a skill writes only that skill's directory. Other
+entries in the same skills directory keep their content, identity and modification
+time, and can be links: Flyrail never follows them. A link at the selected skill,
+inside it or between it and the skills directory is refused with `UNSAFE_PATH`, and so
+is an entry whose name differs from a selected one only in case or Unicode form.
+This holds for `Target` skills directories and for the `skills/` of a Loadout source.
+
+Flyrail creates missing directories above a skill and removes them with the last
+skill that needs them. It keeps a directory that has other content, also when that
+content arrives during an operation.
+
+A bundle's skills change one after another under one receipt, so a reader can
+briefly see new and old skills together. Recovery restores all of them or keeps all
+of them.
+
+Before the commit, an interrupted operation stays `INCOMPLETE` with its recovery data when
+somebody edits a selected skill or replaces the skills directory. Undo that change,
+then recover.
+
+Versions through 0.7.0 replace the whole skills directory:
+
+- An operation that such a version left interrupted is recovered as it was recorded. Before
+  its commit, a link anywhere in the skills directory keeps it unresolved.
+- Such a version refuses an operation that a newer one left interrupted, with
+  `INVALID_STATE` or `RECOVERY_NEEDED`, and changes nothing. Recover with the newer
+  version.
+- Two stores do not coordinate. An older version with its own store still replaces the
+  directory that a newer one writes to.
 
 ## Filesystem boundary
 
@@ -292,6 +324,10 @@ how to respond.
 | Interrupted pre-commit write, recorded original still intact (including an edited resource captured before the interruption) | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED`. `preview` is non-applicable (`ChangeAction.CONFLICT`). | `recover_installation` returns `APPLIED`, clears `preparation`, `journal`, and the transaction directory, and leaves the original destination intact. Skill `update` recovers and converges in one call (pass `replace_modified=True` if the preserved original has local edits; otherwise `update` recovers and then fails with `ErrorCode.MODIFIED`). |
 | Interrupted pre-commit write, usable backup present (`backup/resource` exists; destination is absent or holds the published revision) | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED`. | `recover_installation` restores the backup to the destination, clears `preparation`, `journal`, and the transaction directory, and returns `APPLIED`. Skill `update` recovers and converges in one call (pass `replace_modified=True` if the restored original has local edits; otherwise `update` recovers and then fails with `ErrorCode.MODIFIED`). |
 | Interrupted pre-commit write before the first move (`backup/` is empty), original destination deleted, moved, or replaced | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED` (and can also carry the `ErrorCode.MODIFIED` claim error). `preview` is non-applicable (`ChangeAction.CONFLICT`). | `recover_installation`, `sync`, `remove`, and skill `update`/`uninstall` return `INCOMPLETE` with `ErrorCode.RECOVERY_NEEDED` (`cannot restore complete previous revision`), `path` set to the destination, and the transaction directory in `recovery_paths`. `replace_modified=True` does not bypass recovery. |
+
+In a skills directory that several skills share, the table applies to each selected
+skill. Its backup is `backup/subtree-<n>`, and a missing or changed skill of another
+bundle does not affect recovery.
 
 When recovery returns `INCOMPLETE` because neither the recorded original nor a
 usable backup can be recognized:

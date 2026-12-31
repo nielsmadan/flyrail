@@ -19,7 +19,7 @@ var EditSchemaDocument func(source []byte, exists bool, requests, ownership, pro
 // EncodeEditRecord returns the canonical state encoding of a flyrail.DocumentProvenance or flyrail.OwnedSelection.
 var EncodeEditRecord func(record any) ([]byte, error)
 
-// CanonicalStateRecord decodes an Index, Journal, Preparation, Receipt or ResourceRef state record and returns its canonical encoding.
+// CanonicalStateRecord decodes an Index, Journal, SubtreeJournal, Preparation, Receipt or ResourceRef state record and returns its canonical encoding.
 var CanonicalStateRecord func(raw []byte) ([]byte, error)
 
 // TranscodeStateRecord decodes raw as the state record named stateType ("" = the record's own type tag) and returns its canonical encoding and type tag.

@@ -4,6 +4,7 @@ package native
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -287,6 +288,75 @@ func TransactionEntries(destination string) ([]string, error) {
 				pending = append(pending, child)
 			}
 		}
+	}
+	return entries, nil
+}
+
+func containerDirectories(root string, subtrees []string) []string {
+	directories := []string{root}
+	for _, subtree := range subtrees {
+		for index, character := range subtree {
+			if character == '/' {
+				directories = append(directories, pathx.Join(root, subtree[:index]))
+			}
+		}
+	}
+	slices.Sort(directories)
+	return slices.Compact(directories)
+}
+
+func lstatPresent(path string) (*unix.Stat_t, error) {
+	st, err := sysx.RawLstat(path)
+	switch {
+	case errors.Is(err, syscall.ENOENT):
+		return nil, nil
+	case err != nil:
+		return nil, ioFailure(err, path)
+	}
+	if err := checkSafe(&st, path); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// SubtreeTransactionEntries returns the transaction directories inside the selected subtrees of the container root and beside them, refusing links and special files on the way to and inside a subtree.
+func SubtreeTransactionEntries(root string, subtrees []string) ([]string, error) {
+	var entries []string
+	for _, directory := range containerDirectories(root, subtrees) {
+		st, err := lstatPresent(directory)
+		if err != nil {
+			return nil, err
+		}
+		if st == nil {
+			continue
+		}
+		if !isDirectory(st) {
+			return nil, unsafePath("skill container path must be a directory", directory)
+		}
+		names, err := sysx.ReadDirNames(directory)
+		if err != nil {
+			return nil, ioFailure(err, directory)
+		}
+		for _, name := range names {
+			if ManagementName(unicodex.Lossy(name)) {
+				entries = append(entries, pathx.Join(directory, name))
+			}
+		}
+	}
+	for _, subtree := range subtrees {
+		path := pathx.Join(root, subtree)
+		st, err := lstatPresent(path)
+		if err != nil {
+			return nil, err
+		}
+		if st == nil || !isDirectory(st) {
+			continue
+		}
+		nested, err := TransactionEntries(path)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, nested...)
 	}
 	return entries, nil
 }

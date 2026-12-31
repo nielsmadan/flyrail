@@ -189,6 +189,7 @@ class ResourcePlan:
     recovery_paths: tuple[Path, ...]
     require_existing: bool = False
     error: TargetError | None = None
+    _selectors: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if type(self.resource) is not ResourceRef or type(self.receipt) is not Receipt:

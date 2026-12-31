@@ -39,17 +39,18 @@ package enum StateRecords {
         try read(store, key: StateKey.resource(destination, .preparation), as: Preparation.self, tag: "Preparation")
     }
 
-    package static func journal(_ store: any StateStore, _ destination: ResourcePath) throws -> Journal? {
-        try read(store, key: StateKey.resource(destination, .journal), as: Journal.self, tag: "Journal")
+    package static func journal(_ store: any StateStore, _ resource: ResourceRef) throws -> JournalRecord? {
+        try read(store, key: StateKey.resource(resource.destination, .journal), as: JournalRecord.self, tag: "Journal",
+                 alternateTag: resource.kind == .skillContainer ? "SubtreeJournal" : nil)
     }
 
     package static func read<T: StateCodable>(
-        _ store: any StateStore, key: String, as type: T.Type, tag: String,
+        _ store: any StateStore, key: String, as type: T.Type, tag: String, alternateTag: String? = nil,
     ) throws -> T? {
         guard let data = try raw(store, key: key) else { return nil }
         let value: T
         do {
-            value = try StateCodec.decodeMetadata(data, as: type, tag: tag)
+            value = try StateCodec.decodeMetadata(data, as: type, tag: tag, alternateTag: alternateTag)
         } catch let error as FlyrailValueError {
             let message = error.message == "metadata record has the wrong type" ? "record has the wrong type" :
                 error.message

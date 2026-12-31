@@ -26,7 +26,8 @@ Admission writes the `resource/<destination-key>/authority` record with
 compare-and-set under the resource's store lock, validating or initializing its
 exact canonical destination and kind. Ancestor and descendant conflicts are
 checked against authority records **in the same store**, plus `.flyrail-*.txn`
-transaction directories found inside an existing tree. A transaction stages in
+transaction directories found inside an existing tree or beside or inside a
+container's [selected subtrees](transaction-protocol.md#skill-containers). A transaction stages in
 the store's staging directory when that directory is on the destination's
 mount (same device id, and on Linux the same mount ID) and otherwise in a
 fallback `.flyrail-*.txn`
@@ -56,8 +57,10 @@ performs these steps in this order:
    retained permanently: admission never deletes it.
 2. Probe each explicit ancestor's authority record. A different ancestor's
    record conflicts. For a tree or container, scan the store for every
-   descendant's authority record and every `.flyrail-*.txn` transaction
-   directory inside that explicit tree; any such record or directory conflicts.
+   descendant's authority record; any such record conflicts. Then look for
+   `.flyrail-*.txn` transaction directories, which conflict too: anywhere inside
+   a tree; for a container inside the selected subtrees, in the container itself
+   and in the directories leading to those subtrees.
 3. Reobserve the resource and all resource metadata, then plan/publish under the
    resource lock. An earlier read-only preview cannot authorize skipping admission.
 

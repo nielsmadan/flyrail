@@ -126,7 +126,7 @@ func sourceFreeRecoveryReportsCompletedPrefixAndOnlyTheFailingResource() throws 
                 try ResourceTransaction.publish(journal, store: store)
             } else if offset == 1 {
                 try NativeTransactionIO.move(appendPath(plan.transactionDirectory, "staging/resource"),
-                                             to: ref.destination, revision: journal.staged)
+                                             to: ref.destination, revision: #require(journal.whole).staged)
                 try Data("foreign".utf8).write(to: URL(fileURLWithPath: ref.destination.displayString))
             }
         }

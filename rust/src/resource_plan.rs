@@ -8,18 +8,20 @@ use crate::editors::{
 use crate::observation::{failure, io_failure};
 use crate::observations::{ErrorCode, TargetError};
 use crate::rendered::{RenderedArtifact, RenderedBundle};
-use crate::resource_io::{observe, resource_ancestors};
+use crate::resource_io::{ResourceView, observe_resource, resource_path};
 use crate::resource_models::{
     Ancestor, Count, Generation, Index, Node, OwnedClaim, Receipt, ResourceKind, ResourceRef,
-    Revision,
+    Revision, outermost, within,
 };
+use crate::resource_transaction::planned_ancestors;
 use crate::state::{choose_transaction_directory, read_record, resource_key};
 use crate::stores::StateStore;
 use crate::values::ValueError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
+pub type Selectors = HashMap<ResourceRef, Vec<String>>;
 type Requirements = Vec<(PathBuf, String)>;
 type RequirementsByArtifact = HashMap<String, Requirements>;
 
@@ -35,6 +37,7 @@ pub struct ResourcePlan {
     recovery_paths: Vec<PathBuf>,
     require_existing: bool,
     error: Option<TargetError>,
+    selectors: Vec<String>,
 }
 
 impl ResourcePlan {
@@ -74,6 +77,7 @@ impl ResourcePlan {
             recovery_paths,
             require_existing,
             error,
+            selectors: Vec::new(),
         })
     }
 
@@ -106,6 +110,14 @@ impl ResourcePlan {
     }
     pub const fn error(&self) -> Option<&TargetError> {
         self.error.as_ref()
+    }
+
+    pub(crate) fn selectors(&self) -> &[String] {
+        &self.selectors
+    }
+
+    pub(crate) fn with_selectors(self, selectors: Vec<String>) -> Self {
+        Self { selectors, ..self }
     }
 
     pub(crate) fn with_ancestors(&self, ancestors: Vec<Ancestor>) -> Self {
@@ -269,31 +281,22 @@ pub(crate) fn selected(
     let nodes = revision
         .nodes()
         .iter()
-        .filter(|node| node.path() == selector || node.path().starts_with(&prefix))
+        .filter(|node| within(node.path(), selector))
         .map(|node| {
-            Node::new(
-                if node.path() == selector {
-                    String::new()
-                } else {
-                    node.path()
-                        .strip_prefix(&prefix)
-                        .unwrap_or_default()
-                        .to_owned()
-                },
-                node.data().map(<[u8]>::to_vec),
-                node.mode().clone(),
-                node.uid().clone(),
-                node.gid().clone(),
-                node.device().clone(),
-                node.inode().clone(),
-                node.security().to_vec(),
+            rebase_node(
+                node,
+                node.path()
+                    .strip_prefix(&prefix)
+                    .unwrap_or_default()
+                    .to_owned(),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
     Revision::new(nodes)
 }
 
-fn rebase_node(node: &Node, path: String) -> Result<Node, ValueError> {
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn rebase_node(node: &Node, path: String) -> Result<Node, ValueError> {
     Node::new(
         path,
         node.data().map(<[u8]>::to_vec),
@@ -319,7 +322,7 @@ pub(crate) fn replace_selection(
     let mut nodes = revision
         .nodes()
         .iter()
-        .filter(|node| node.path() != selector && !node.path().starts_with(&prefix))
+        .filter(|node| !within(node.path(), selector))
         .cloned()
         .collect::<Vec<_>>();
     if !content.nodes().is_empty() && nodes.is_empty() {
@@ -492,14 +495,93 @@ pub(crate) fn stored_receipt(
     Ok(receipt)
 }
 
+pub fn missing_receipt(reference: &ResourceRef) -> TargetError {
+    failure(
+        ErrorCode::InvalidState,
+        "recorded ownership receipt is missing; restore metadata before retrying",
+        reference.destination(),
+    )
+}
+
+fn owned_selectors<'a>(
+    receipt: Option<&'a Receipt>,
+    owner: impl Fn(&OwnedClaim) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    receipt
+        .into_iter()
+        .flat_map(Receipt::claims)
+        .filter(move |owned| owner(owned))
+        .filter_map(|owned| match owned.claim().selector() {
+            ClaimSelector::Subtree(selector) => Some(selector.clone()),
+            _ => None,
+        })
+}
+
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn selected_subtrees(
+    receipt: Option<&Receipt>,
+    identifier: &str,
+    desired: &[String],
+) -> Vec<String> {
+    outermost(
+        &owned_selectors(receipt, |owned| owned.bundle_id() == identifier)
+            .chain(desired.iter().cloned())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn readable_revision(reference: &ResourceRef, selector: String) -> Result<Revision, TargetError> {
+    match observe_resource(reference, &[selector]) {
+        Ok(view) => Ok(view.revision),
+        Err(error) if error.code() == ErrorCode::ConcurrentChange => Err(error),
+        Err(_) => Ok(Revision::empty()),
+    }
+}
+
+fn summary_revision(
+    reference: &ResourceRef,
+    receipt: Option<&Receipt>,
+    identifier: &str,
+) -> Result<Revision, TargetError> {
+    let own = observe_resource(reference, &selected_subtrees(receipt, identifier, &[]))?.revision;
+    if reference.kind() != ResourceKind::SkillContainer {
+        return Ok(own);
+    }
+    let others = owned_selectors(receipt, |owned| owned.bundle_id() != identifier)
+        .map(|selector| readable_revision(reference, selector))
+        .collect::<Result<Vec<_>, _>>()?;
+    merged(
+        reference.destination(),
+        std::iter::once(&own).chain(&others),
+    )
+}
+
+fn merged<'a>(
+    root: &Path,
+    observations: impl Iterator<Item = &'a Revision>,
+) -> Result<Revision, TargetError> {
+    let mut nodes = BTreeMap::new();
+    for node in observations.flat_map(Revision::nodes) {
+        if *nodes.entry(node.path()).or_insert(node) != node {
+            return Err(failure(
+                ErrorCode::ConcurrentChange,
+                "path changed during inspection",
+                resource_path(root, node.path()),
+            ));
+        }
+    }
+    Revision::new(nodes.into_values().cloned().collect()).map_err(|error| invalid(error, root))
+}
+
 #[allow(dead_code, clippy::redundant_pub_crate)]
 pub(crate) fn summary(
     store: &dyn StateStore,
     reference: &ResourceRef,
+    identifier: &str,
 ) -> Result<ResourceObservation, TargetError> {
     let recovery_paths = crate::resource_transaction::pending_recovery(store, reference)?;
     let receipt = stored_receipt(store, reference)?;
-    let current = observe(reference.destination())?;
+    let current = summary_revision(reference, receipt.as_ref(), identifier)?;
     let claims = receipt.as_ref().map_or_else(
         || Ok(Vec::new()),
         |receipt| {
@@ -564,22 +646,35 @@ fn artifact_requirements(
     ))
 }
 
-#[allow(clippy::redundant_pub_crate)]
-pub(crate) fn container_provenance(
-    before: &Revision,
+fn leads_to<S: AsRef<str>>(path: &str, selectors: &[S]) -> bool {
+    selectors.iter().any(|selector| {
+        path.is_empty()
+            || selector
+                .as_ref()
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+fn container_provenance(
+    snapshot: &ResourceSnapshot,
     after: &Revision,
-    previous: Option<&Receipt>,
     claims: &[OwnedClaim],
 ) -> Result<(Revision, Vec<Node>), ValueError> {
-    let existing = before
+    let existing = snapshot
+        .revision
         .nodes()
         .iter()
         .map(|node| (node.path(), node))
         .collect::<HashMap<_, _>>();
-    let mut created = previous
-        .into_iter()
+    let mut created = snapshot
+        .receipt
+        .iter()
         .flat_map(Receipt::created_directories)
-        .filter(|node| existing.get(node.path()).copied() == Some(*node))
+        .filter(|node| {
+            existing.get(node.path()).copied() == Some(*node)
+                || (!existing.is_empty() && !leads_to(node.path(), &snapshot.selectors))
+        })
         .map(|node| (node.path().to_owned(), node.clone()))
         .collect::<HashMap<_, _>>();
     let selectors = claims
@@ -597,9 +692,7 @@ pub(crate) fn container_provenance(
     for node in after.nodes() {
         if node.data().is_none()
             && !existing.contains_key(node.path())
-            && selectors.iter().any(|selector| {
-                node.path().is_empty() || selector.starts_with(&format!("{}/", node.path()))
-            })
+            && leads_to(node.path(), &selectors)
         {
             created.insert(node.path().to_owned(), node.clone());
         }
@@ -608,16 +701,15 @@ pub(crate) fn container_provenance(
     let mut paths = created.keys().cloned().collect::<Vec<_>>();
     paths.sort_by(|left, right| right.cmp(left));
     for path in paths {
-        let still_owned = selectors
-            .iter()
-            .any(|selector| path.is_empty() || selector.starts_with(&format!("{path}/")));
-        if still_owned {
+        if leads_to(&path, &selectors) {
             if let Some(marker) = created.get(&path) {
                 retained.push(marker.clone());
             }
-        } else if !nodes.keys().any(|other| {
-            other != &path && (path.is_empty() || other.starts_with(&format!("{path}/")))
-        }) {
+        } else if !snapshot.occupied.contains(&path)
+            && !nodes.keys().any(|other| {
+                other != &path && (path.is_empty() || other.starts_with(&format!("{path}/")))
+            })
+        {
             nodes.remove(&path);
         }
     }
@@ -637,17 +729,27 @@ pub struct ResourceSnapshot {
     pub(crate) revision: Revision,
     pub(crate) receipt: Option<Receipt>,
     pub(crate) recovery_paths: Vec<PathBuf>,
+    selectors: Vec<String>,
+    occupied: HashSet<String>,
 }
 
 impl ResourceSnapshot {
     pub(crate) fn read(
         store: &dyn StateStore,
         reference: &ResourceRef,
+        identifier: &str,
+        desired: &[String],
     ) -> Result<Self, TargetError> {
+        let recovery_paths = crate::resource_transaction::pending_recovery(store, reference)?;
+        let receipt = stored_receipt(store, reference)?;
+        let selectors = selected_subtrees(receipt.as_ref(), identifier, desired);
+        let ResourceView { revision, occupied } = observe_resource(reference, &selectors)?;
         Ok(Self {
-            recovery_paths: crate::resource_transaction::pending_recovery(store, reference)?,
-            receipt: stored_receipt(store, reference)?,
-            revision: observe(reference.destination())?,
+            revision,
+            receipt,
+            recovery_paths,
+            selectors,
+            occupied,
         })
     }
 }
@@ -655,13 +757,19 @@ impl ResourceSnapshot {
 pub fn preserve_resource(
     store: &dyn StateStore,
     reference: &ResourceRef,
-    revision: Revision,
-    receipt: Receipt,
-    recovery_paths: Vec<PathBuf>,
+    snapshot: ResourceSnapshot,
 ) -> Result<ResourcePlan, TargetError> {
     let destination = reference.destination();
+    let ResourceSnapshot {
+        revision,
+        receipt,
+        recovery_paths,
+        selectors,
+        ..
+    } = snapshot;
+    let receipt = receipt.ok_or_else(|| missing_receipt(reference))?;
     let directory = choose_transaction_directory(store, destination, receipt.transaction_id())?;
-    let ancestors = resource_ancestors(destination, &[&directory.join("staging")])?;
+    let ancestors = planned_ancestors(reference, &selectors, &revision, &directory)?;
     ResourcePlan::new(
         reference.clone(),
         revision.clone(),
@@ -674,6 +782,7 @@ pub fn preserve_resource(
         false,
         None,
     )
+    .map(|plan| plan.with_selectors(selectors))
     .map_err(|error| invalid(error, destination))
 }
 
@@ -716,11 +825,8 @@ pub(crate) fn plan_resource(
     snapshot: ResourceSnapshot,
     changes: ClaimChanges<'_>,
 ) -> Result<ResourcePlan, TargetError> {
-    let ResourceSnapshot {
-        revision: before,
-        receipt: previous,
-        recovery_paths,
-    } = snapshot;
+    let before = &snapshot.revision;
+    let previous = &snapshot.receipt;
     let claims = previous
         .as_ref()
         .map_or_else(Vec::new, |receipt| receipt.claims().to_vec());
@@ -986,7 +1092,7 @@ pub(crate) fn plan_resource(
                 .find(|(candidate, _)| candidate == &claim)
                 .map(|(_, artifact)| *artifact);
             let actual = selected(
-                &before,
+                before,
                 match claim.selector() {
                     ClaimSelector::Subtree(path) => Some(path),
                     _ => None,
@@ -1082,9 +1188,8 @@ pub(crate) fn plan_resource(
     let edit_claims =
         matches!(changes, ClaimChanges::Direct) || !own.is_empty() || !desired.is_empty();
     if reference.kind() == ResourceKind::SkillContainer && error.is_none() && edit_claims {
-        (after, created_directories) =
-            container_provenance(&before, &after, previous.as_ref(), &result)
-                .map_err(|value| invalid(value, reference.destination()))?;
+        (after, created_directories) = container_provenance(&snapshot, &after, &result)
+            .map_err(|value| invalid(value, reference.destination()))?;
     }
     result.sort_by(|left, right| left.claim_id().cmp(right.claim_id()));
     let id = transaction_id().map_err(|error| io_failure(&error, reference.destination()))?;
@@ -1116,7 +1221,7 @@ pub(crate) fn plan_resource(
     } else {
         before.clone()
     };
-    if planned == before
+    if planned == *before
         && previous
             .as_ref()
             .is_some_and(|old| receipt.equivalent_except_transaction(old))
@@ -1125,7 +1230,14 @@ pub(crate) fn plan_resource(
     }
     let directory =
         choose_transaction_directory(store, reference.destination(), receipt.transaction_id())?;
-    let ancestors = resource_ancestors(reference.destination(), &[&directory.join("staging")])?;
+    let ancestors = planned_ancestors(reference, &snapshot.selectors, before, &directory)?;
+    let ResourceSnapshot {
+        revision: before,
+        receipt: previous,
+        recovery_paths,
+        selectors,
+        ..
+    } = snapshot;
     ResourcePlan::new(
         reference.clone(),
         before,
@@ -1138,6 +1250,7 @@ pub(crate) fn plan_resource(
         required,
         error,
     )
+    .map(|plan| plan.with_selectors(selectors))
     .map_err(|value| invalid(value, reference.destination()))
 }
 
@@ -1266,6 +1379,30 @@ mod tests {
         .expect("bundle")
     }
 
+    #[test]
+    fn merged_observations_must_agree_on_their_common_directories() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = checkout_temp_dir("merged-observations");
+        let root = tmp.join("skills");
+        let reference =
+            ResourceRef::new(root.clone(), ResourceKind::SkillContainer).expect("resource");
+        let observed = |name: &str| {
+            std::fs::create_dir_all(root.join(name)).expect("skill");
+            observe_resource(&reference, &[name.to_owned()])
+                .expect("observation")
+                .revision
+        };
+        let (alpha, beta) = (observed("alpha"), observed("beta"));
+        let combined = merged(&root, [&alpha, &beta].into_iter()).expect("merged");
+        assert_eq!(
+            combined.nodes().iter().map(Node::path).collect::<Vec<_>>(),
+            ["", "alpha", "beta"]
+        );
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o711)).expect("mode");
+        let error = merged(&root, [&alpha, &observed("beta")].into_iter()).expect_err("changed");
+        assert_eq!(error.code(), ErrorCode::ConcurrentChange);
+    }
+
     fn rendered_file(path: PathBuf, data: &[u8]) -> (RenderedBundle, RenderedArtifact) {
         let artifact = RenderedArtifact::new(
             "guide",
@@ -1310,7 +1447,7 @@ mod tests {
             false,
             &HashMap::new(),
             &HashMap::new(),
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &[]).expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect_err("dependency maps are required");
@@ -1329,7 +1466,7 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &[]).expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect("plan");
@@ -1343,7 +1480,7 @@ mod tests {
         let journal = prepare(&store, &plan, &guard).expect("prepare");
         publish(&store, &journal).expect("publish");
         cleanup(&store, &journal).expect("cleanup");
-        let observation = summary(&store, &reference).expect("summary");
+        let observation = summary(&store, &reference, "team").expect("summary");
         assert_eq!(observation.claims[0].status, EditStatus::Current);
         assert_eq!(observation.recovery_paths, [] as [PathBuf; 0]);
 
@@ -1359,7 +1496,7 @@ mod tests {
             false,
             &HashMap::new(),
             &HashMap::new(),
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &[]).expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect("removal");
@@ -1405,7 +1542,7 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &[]).expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect("plan");
@@ -1430,7 +1567,7 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &[]).expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect("modified plan");
@@ -1516,7 +1653,8 @@ mod tests {
             false,
             &requirements,
             &stable_requirements,
-            ResourceSnapshot::read(&store, &reference).expect("snapshot"),
+            ResourceSnapshot::read(&store, &reference, "team", &["review".to_owned()])
+                .expect("snapshot"),
             ClaimChanges::Direct,
         )
         .expect("plan");

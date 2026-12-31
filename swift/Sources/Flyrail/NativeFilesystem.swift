@@ -41,6 +41,11 @@ package struct NativeStamp: Sendable, Equatable {
         createdSeconds = metadata.st_birthtimespec.tv_sec
         createdNanos = metadata.st_birthtimespec.tv_nsec
     }
+
+    package func sameDirectory(as other: Self) -> Bool {
+        device == other.device && inode == other.inode && mode == other.mode && uid == other.uid &&
+            gid == other.gid && flags == other.flags
+    }
 }
 
 package final class NativeDescriptor {
@@ -199,7 +204,9 @@ package enum NativeFilesystem {
         return try ResourcePath(platformBytes: bytes)
     }
 
-    package static func names(_ descriptor: NativeDescriptor, path: ResourcePath) throws -> [[UInt8]] {
+    package static func names(
+        _ descriptor: NativeDescriptor, path: ResourcePath, limit: Int = NativeLimits.default.maximumNodes,
+    ) throws -> [[UInt8]] {
         let duplicate = openat(descriptor.raw, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard duplicate >= 0 else { throw nativeIO(errno, path: path) }
         guard let directory = fdopendir(duplicate) else {
@@ -215,7 +222,7 @@ package enum NativeFilesystem {
             if bytes != [46], bytes != [46, 46] {
                 names.append(bytes)
             }
-            guard names.count <= NativeLimits.default.maximumNodes else {
+            guard names.count <= limit else {
                 throw nativeIO(ENOTSUP, message: "resource exceeds the node limit", path: path)
             }
             errno = 0
@@ -224,8 +231,10 @@ package enum NativeFilesystem {
         return names.sorted { $0.lexicographicallyPrecedes($1) }
     }
 
-    package static func portableNames(_ descriptor: NativeDescriptor, path: ResourcePath) throws -> [[UInt8]] {
-        let names = try names(descriptor, path: path)
+    package static func portableNames(
+        _ descriptor: NativeDescriptor, path: ResourcePath, limit: Int = NativeLimits.default.maximumNodes,
+    ) throws -> [[UInt8]] {
+        let names = try names(descriptor, path: path, limit: limit)
         try validatePortableNames(names, path: path)
         return names
     }

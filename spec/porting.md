@@ -20,8 +20,8 @@ corresponding language directory.
 | [Translation](translation.md) | Explicit destinations, supported semantic mappings and prerequisite notices. |
 | [Hooks](hook-protocol.md) | Versioned command protocol, host outcomes, asset dependencies and runtime bounds. |
 
-Consume `fixtures/bundles.json`, `fixtures/configurations.json` and
-`fixtures/edits.json`, `fixtures/translations.json` and `fixtures/hooks.json`.
+Consume `fixtures/bundles.json`, `fixtures/configurations.json`,
+`fixtures/containers.json`, `fixtures/edits.json`, `fixtures/translations.json` and `fixtures/hooks.json`.
 They include portable source bytes, semantic/digest vectors,
 ownership and production-shaped receipt/recovery records. Bind synthetic native
 identity tokens to isolated real filesystem identities, then exercise the actual

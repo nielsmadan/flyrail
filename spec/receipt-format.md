@@ -17,7 +17,7 @@ sibling metadata files for it. Each record and lock uses a fixed key:
 | `resource/<destination-key>/authority` | `ResourceRef` |
 | `resource/<destination-key>/receipt` | `Receipt` |
 | `resource/<destination-key>/preparation` | `Preparation` |
-| `resource/<destination-key>/journal` | `Journal` |
+| `resource/<destination-key>/journal` | `Journal` or `SubtreeJournal` |
 
 Lock names follow the same scheme: `index/<bundle-id>/<context-digest>` for an
 index, `resource/<destination-key>` for a resource. `destination-key` is
@@ -41,6 +41,8 @@ defines the choice:
         backup/resource
 ```
 
+A skill container's transaction uses `subtree-<n>` and `directory-<n>` in place
+of `resource`; see [skill containers](transaction-protocol.md#skill-containers).
 The fallback name's hash uses the portable basename encoding from the authority
 specification, over the resource's own basename only, not the full destination
 or the bundle ID. `transaction-id` is the transaction ID of the journal's
@@ -81,7 +83,7 @@ These tags are wire names; another language may expose idiomatic native types.
 Paths reject traversal. Identifiers/digests use their separately validated
 contracts. Transaction IDs are 32 lowercase hexadecimal characters and SHA-256
 digests are 64. Resource records and `Index` use integer `2` for their
-schema version. `LoadoutIndex` has its own schema version.
+schema version. `LoadoutIndex` and `SubtreeJournal` have their own schema version.
 
 | Record tag | Required fields |
 | --- | --- |
@@ -94,6 +96,8 @@ schema version. `LoadoutIndex` has its own schema version.
 | `LoadoutIndex` | `index`, `activation_id`, `phase`, `retained`, `schema_version` |
 | `Preparation` | `resource`, `transaction_id`, `directory`, `schema_version` |
 | `Journal` | `resource`, `previous`, `receipt`, `before`, `staged`, `published`, `backup`, `ancestors`, `schema_version` |
+| `SubtreeJournal` | `resource`, `previous`, `receipt`, `changes`, `created`, `pruned`, `ancestors`, `schema_version` |
+| `SubtreeChange` | `path`, `before`, `staged`, `published`, `backup` |
 | `Revision` | `nodes` |
 | `Node` | `path`, `data`, `mode`, `uid`, `gid`, `device`, `inode`, `security` |
 | `Ancestor` | `path`, `device`, `inode`, `mode`, `uid`, `gid`, `security` |
@@ -200,7 +204,8 @@ and fails before resource mutation.
 
 State hashes detect inconsistent data, not a malicious writer able to rewrite
 state and hashes together. Full synthetic records and executable recovery cases
-live in `fixtures/configurations.json`. Exact wrapper and legacy byte vectors
+live in `fixtures/configurations.json`, those of skill containers in
+`fixtures/containers.json`. Exact wrapper and legacy byte vectors
 live in `fixtures/loadout-activation.json`.
 
 ## Security evidence framing

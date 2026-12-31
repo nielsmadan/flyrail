@@ -36,6 +36,9 @@ const (
 	IndexCompletion      = "index-completion"
 )
 
+// NextMove is the boundary before the ancestor check of each changed content move after the first position.
+const NextMove = "next-move"
+
 // Event is one seam firing: a named boundary, an exclusive rename before or after it happens, or a file unlink.
 type Event struct {
 	Kind        Kind

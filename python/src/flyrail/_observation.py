@@ -1,5 +1,7 @@
 import os
 import stat
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from flyrail._resource_models import Ancestor
@@ -19,12 +21,19 @@ class ObservationFailure(Exception):
         self.error = TargetError(code, message, path)
 
 
+@dataclass(frozen=True, slots=True)
+class Selection:
+    present: frozenset[str]
+    others: bool
+
+
 class Observer:
     def __init__(self) -> None:
         self.observed: dict[Path, tuple[int, ...] | None] = {}
         self.ancestors: dict[Path, Ancestor | None] = {}
         self.directories: dict[Path, tuple[str, ...]] = {}
         self.matches: dict[tuple[Path, str], tuple[str, ...]] = {}
+        self.selections: dict[tuple[Path, frozenset[str]], Selection] = {}
         self.listed: set[str] = set()
 
     def ancestor(self, path: Path) -> Ancestor | None:
@@ -132,6 +141,38 @@ class Observer:
             self.matches[match_key] = names
         return children
 
+    def selection(self, path: Path, names: Iterable[str]) -> Selection:
+        wanted = {portable_path_key(name): name for name in names}
+        self.ancestor(path)
+        try:
+            entries = os.listdir(path)
+        except FileNotFoundError as error:
+            raise ObservationFailure(
+                ErrorCode.CONCURRENT_CHANGE, "directory disappeared during inspection", path
+            ) from error
+        present: set[str] = set()
+        for entry in sorted(entries):
+            name = wanted.get(portable_path_key(entry))
+            if name is None:
+                continue
+            if name in present:
+                raise ObservationFailure(
+                    ErrorCode.UNSAFE_PATH, "portable filename collision", path / entry
+                )
+            if name != entry:
+                raise ObservationFailure(
+                    ErrorCode.UNSAFE_PATH, "managed directory spelling mismatch", path / name
+                )
+            present.add(name)
+            self.listed.add(os.fspath(path / name))
+        result = Selection(frozenset(present), len(entries) > len(present))
+        key = path, frozenset(wanted.values())
+        if self.selections.setdefault(key, result).present != result.present:
+            raise ObservationFailure(
+                ErrorCode.CONCURRENT_CHANGE, "directory changed during inspection", path
+            )
+        return result
+
     def managed_directory(self, path: Path) -> None:
         matches = self.directory(path.parent, matching=path.name)
         if matches and matches[0].name != path.name:
@@ -185,3 +226,5 @@ class Observer:
             self.directory(path)
         for path, matching in self.matches:
             self.directory(path, matching=matching)
+        for path, names in tuple(self.selections):
+            self.selection(path, names)

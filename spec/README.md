@@ -13,8 +13,8 @@ These contracts are independent of implementation language:
 - [State store](state-store.md): host-supplied persistence for indexes, receipts, journals and locks.
 - [Global Loadout](loadout.md): registration discovery, source lifecycle, retained runtime assets and host-confirmed activation.
 
-`fixtures/bundles.json`, `fixtures/edits.json`, `fixtures/configurations.json`
-and `fixtures/translations.json`
+`fixtures/bundles.json`, `fixtures/edits.json`, `fixtures/configurations.json`,
+`fixtures/containers.json` and `fixtures/translations.json`
 provide common vectors. They contain synthetic bytes, manifests, expected hashes,
 schema-2 claims/authority paths, receipt/recovery transitions and capability contracts;
 they are not captured installation state or QA output. Every implementation should

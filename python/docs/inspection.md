@@ -98,6 +98,11 @@ recovery removes it. A
 transaction directory that no record in the store names is not reported. The observation
 excludes full foreign content and baseline payloads.
 
+For a skills directory, inspection reads only the recorded skills. A skill of another
+bundle that cannot be read, for example because it contains a link or an unsupported
+extended attribute, is reported as modified and does not affect the status of the inspected
+bundle.
+
 A missing receipt required by the committed current or previous generation is a
 resource `INVALID_STATE` error, with the receipt path retained in the diagnostic.
 It makes the installation noncurrent and blocks mutation without discarding index

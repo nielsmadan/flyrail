@@ -1,7 +1,7 @@
 use super::LoadoutLocation;
 use super::state::{
-    DIRECT_MUTATION, RECOVER_ACTIVATION, Snapshots, has_resource_recovery, missing_receipt,
-    retained_state, scope_indexes, settled_claims, snapshots,
+    DIRECT_MUTATION, RECOVER_ACTIVATION, Snapshots, has_resource_recovery, retained_state,
+    scope_indexes, settled_claims, snapshots,
 };
 use crate::configuration::{
     InstallationObservation, InstallationResult, InstallationTarget, LifecyclePreview, ResourcePlan,
@@ -204,7 +204,13 @@ fn observe(
     if let Some(record) = record {
         let settled = settled_retention(record, target, refs).and_then(|(retained, completed)| {
             observation.retained_assets = retained_paths(&retained);
-            let snapshots = snapshots(target.store().as_ref(), refs, &completed)?;
+            let snapshots = snapshots(
+                target.store().as_ref(),
+                record.index().bundle_id(),
+                refs,
+                &completed,
+                &HashMap::new(),
+            )?;
             settled_claims(record.index(), target, &snapshots, &retained, true)
         });
         match settled {
@@ -269,16 +275,7 @@ fn retirement_plans(
         .into_iter()
         .map(|(reference, snapshot)| {
             let Some(ids) = retirement.remove(reference.destination()) else {
-                let receipt = snapshot
-                    .receipt
-                    .ok_or_else(|| missing_receipt(&reference))?;
-                return preserve_resource(
-                    store,
-                    &reference,
-                    snapshot.revision,
-                    receipt,
-                    snapshot.recovery_paths,
-                );
+                return preserve_resource(store, &reference, snapshot);
             };
             plan_resource(
                 store,
@@ -342,7 +339,7 @@ fn confirmation_plan(
         let refs = recorded_references(Some(entry), &target)?;
         let _resources = lock_resources(store, &refs, Duration::ZERO)?;
         let (retained, completed) = settled_retention(entry, &target, &refs)?;
-        let snapshots = snapshots(store, &refs, &completed)?;
+        let snapshots = snapshots(store, &token.bundle_id, &refs, &completed, &HashMap::new())?;
         let plans = retirement_plans(entry, &target, &rendered, snapshots, &retained)?;
         let provenance = scope_indexes(store, &token.bundle_id, &token.context_digest, &refs)?;
         Ok((

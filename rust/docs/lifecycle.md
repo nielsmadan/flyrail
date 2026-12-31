@@ -214,8 +214,9 @@ store's current staging location, for example after the store was copied
 rather than moved, recovery reports `RecoveryNeeded` and touches nothing. Clear
 it by hand while holding the resource lock: delete the journal and preparation
 records, then remove the stale directory. A directory whose journal survives
-can hold the only copy of the original content in `backup/resource`; reconcile
-the destination from it first. Continuing the recipe above:
+can hold the only copy of the original content in `backup/resource`, or for
+skills in `backup/subtree-<n>`; reconcile the destination from it first.
+Continuing the recipe above:
 
 ```rust
 use flyrail::{Preparation, decode};
@@ -240,6 +241,37 @@ A receipt referenced by committed current or previous membership is required.
 Missing or malformed ownership metadata blocks update, removal, and recovery
 without discarding the payload or index; an index cannot reconstruct lost
 baselines.
+
+## Skills beside other content
+
+Installing, updating or removing a skill writes only that skill's directory. Other
+entries in the same skills directory keep their content, identity and modification
+time, and can be links: Flyrail never follows them. A link at the selected skill,
+inside it or between it and the skills directory is refused with `UnsafePath`, and
+so is an entry whose name differs from a selected one only in case or Unicode form.
+This holds for `Target` skills directories and for the `skills/` of a Loadout source.
+
+Flyrail creates missing directories above a skill and removes them with the last
+skill that needs them. It keeps a directory that has other content, also when that
+content arrives during an operation.
+
+A bundle's skills change one after another under one receipt, so a reader can
+briefly see new and old skills together. Recovery restores all of them or keeps all
+of them.
+
+Before the commit, an interrupted operation stays `Incomplete` with its recovery
+data when somebody edits a selected skill or replaces the skills directory. Undo
+that change, then recover.
+
+Versions through 0.2.0 replace the whole skills directory:
+
+- An operation that such a version left interrupted is recovered as it was recorded.
+  Before its commit, a link anywhere in the skills directory keeps it unresolved.
+- Such a version refuses an operation that a newer one left interrupted, with
+  `InvalidState` or `RecoveryNeeded`, and changes nothing. Recover with the newer
+  version.
+- Two stores do not coordinate. An older version with its own store still replaces
+  the directory that a newer one writes to.
 
 ## Filesystem boundary
 

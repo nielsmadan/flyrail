@@ -6,6 +6,8 @@ at that boundary. ``Index`` records logical installation membership and does not
 grant ownership. ``Preparation`` names the transaction directory a resource's
 transaction will use, and is recorded before that directory exists. ``Journal``
 binds a transaction's complete before, staged, published and backup revisions.
+`SubtreeJournal` binds the same revisions for each selected subtree of a skill
+container, with the directories the transaction creates and prunes.
 
 Loadout stores its source ``Index`` inside a canonical `LoadoutIndex` envelope at
 the same key. The envelope carries the activation ID, phase and exact retained

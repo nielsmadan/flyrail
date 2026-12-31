@@ -20,7 +20,7 @@ private func write(_ text: String, to path: ResourcePath) throws {
     try Data(text.utf8).write(to: URL(fileURLWithPath: path.displayString))
 }
 
-private func crashed(_ plan: ResourcePlan, store: any StateStore, at boundary: String) throws -> Journal {
+private func crashed(_ plan: ResourcePlan, store: any StateStore, at boundary: String) throws -> JournalRecord {
     let journal = try ResourceTransaction.prepare(plan, store: store)
     let (seam, fired) = crashSeam(at: boundary)
     #expect(throws: NativeSimulatedCrash(boundary)) {
@@ -52,19 +52,20 @@ func publishAndRecoveryRefuseANonPrivateTransactionDirectory(_ container: String
         code: .concurrentChange, message: "resource ancestor changed", path: ref.destination,
     ))
 
-    let recorded = try Journal(
-        resource: ref, previous: nil, receipt: journal.receipt, before: journal.before, staged: journal.staged,
-        published: journal.published, backup: journal.backup,
+    let whole = try #require(journal.whole)
+    let recorded = try JournalRecord.resource(Journal(
+        resource: ref, previous: nil, receipt: whole.receipt, before: whole.before, staged: whole.staged,
+        published: whole.published, backup: whole.backup,
         ancestors: ResourceTransaction.journalAncestors(
             destination: ref.destination,
             directory: plan.transactionDirectory,
         ),
-    )
+    ))
     let key = try StateKey.resource(ref.destination, .journal)
     try StateRecords.write(store, key: key, value: recorded, expected: journal)
     #expect(kernelError { try ResourceTransaction.publish(recorded, store: store) } == privacyRefusal(exposed))
     #expect(kernelError { try ResourceTransaction.recover(ref, store: store) } == privacyRefusal(exposed))
-    #expect(try StateRecords.journal(store, ref.destination) == recorded)
+    #expect(try StateRecords.journal(store, ref) == recorded)
     #expect(try ResourceTransaction.pendingRecovery(ref, store: store) == [plan.transactionDirectory])
     #expect(try contents(appendPath(plan.transactionDirectory, "staging/resource")) == Data("after\n".utf8))
     #expect(contents(ref.destination) == Data("before\n".utf8))
@@ -182,7 +183,7 @@ func publishRefusesAReceiptChangedBeforeCommit() throws {
         code: .concurrentChange, message: "receipt changed before commit", path: ref.destination,
     ))
     #expect(try StateRecords.receipt(store, ref.destination) == foreign)
-    #expect(try StateRecords.journal(store, ref.destination) == journal)
+    #expect(try StateRecords.journal(store, ref) == journal)
 }
 
 @Test
@@ -193,10 +194,11 @@ func publishRefusesAChangedTransactionRecord() throws {
     let ref = try document(root)
     let plan = try storePlan(ref, store: store, after: after(), previous: nil)
     let journal = try ResourceTransaction.prepare(plan, store: store)
-    let changed = try Journal(
-        resource: ref, previous: nil, receipt: journal.receipt, before: journal.before, staged: journal.staged,
-        published: journal.published, backup: journal.backup, ancestors: [],
-    )
+    let whole = try #require(journal.whole)
+    let changed = try JournalRecord.resource(Journal(
+        resource: ref, previous: nil, receipt: whole.receipt, before: whole.before, staged: whole.staged,
+        published: whole.published, backup: whole.backup, ancestors: [],
+    ))
     try StateRecords.write(store, key: StateKey.resource(ref.destination, .journal), value: changed, expected: journal)
     #expect(kernelError { try ResourceTransaction.publish(journal, store: store) } == TargetError(
         code: .recoveryNeeded, message: "transaction record changed", path: plan.transactionDirectory,

@@ -44,6 +44,34 @@ describe.skipIf(activation === undefined)('loadout-activation.json state records
   });
 });
 
+const containers = fixture('containers.json') as
+  | {
+      readonly records: readonly {
+        readonly name: string;
+        readonly valid: boolean;
+        readonly utf8: string;
+      }[];
+    }
+  | undefined;
+
+describe.skipIf(containers === undefined)('containers.json records', () => {
+  const records = containers?.records ?? [];
+  test.each(records.filter(({ valid }) => valid))(
+    '$name retains the exact canonical bytes',
+    ({ utf8 }) => {
+      const input = new TextEncoder().encode(utf8);
+      expect(canonicalState('SubtreeJournal', input)).toEqual(input);
+    },
+  );
+  test.each(records.filter(({ valid }) => !valid))('$name is rejected', ({ utf8 }) => {
+    const input = new TextEncoder().encode(utf8);
+    expect(() => canonicalState('SubtreeJournal', input)).toThrow(ValueError);
+  });
+  test('are present', () => {
+    expect(records.length).toBeGreaterThan(0);
+  });
+});
+
 describe.skipIf(document === undefined)('configurations.json state records', () => {
   const groups: readonly (readonly [string, StateRecordType, readonly NamedRecord[]])[] = [
     ['receipts', 'Receipt', document?.receipts ?? []],

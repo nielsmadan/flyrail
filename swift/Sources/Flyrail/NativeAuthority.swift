@@ -131,7 +131,7 @@ package enum NativeAuthority {
         _ descriptor: NativeDescriptor, parent: ResourcePath, name: String,
     ) throws -> [[UInt8]] {
         let key = portablePathKey(name)
-        return try NativeFilesystem.names(descriptor, path: parent).filter { bytes in
+        return try NativeFilesystem.names(descriptor, path: parent, limit: .max).filter { bytes in
             String(bytes: bytes, encoding: .utf8).map { portablePathKey($0) == key } ?? false
         }
     }

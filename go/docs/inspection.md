@@ -72,6 +72,11 @@ interrupted write; a later recovery removes it. A transaction directory that no
 record in the store names is not reported. Full foreign bytes and takeover
 baselines are not exposed.
 
+For a skills directory, inspection reads only the recorded skills. A skill of
+another bundle that cannot be read, for example because it contains a link or an
+unsupported extended attribute, is reported as modified and does not affect the
+status of the inspected bundle.
+
 The `Current` field requires intact recorded claims with no unresolved
 membership or recovery. `Matches(bundle, rendered)` additionally compares the
 desired bundle and rendering. Both are snapshot comparisons and do not verify

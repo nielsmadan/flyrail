@@ -34,7 +34,8 @@ package enum InstallationInspection {
                     if wrappedActive.contains(resource) {
                         try LoadoutRetention.requireAuthority(resource, store: target.store)
                     }
-                    let current = try ResourceAdmission.observe(resource, store: target.store)
+                    let current = try ResourceAdmission.summary(resource, store: target.store,
+                                                                bundleID: bundleID)
                     let claims = try current.receipt.map {
                         try NativeResourcePlanner.claimObservations($0, revision: current.revision)
                     } ?? []

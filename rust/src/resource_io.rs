@@ -4,12 +4,16 @@ use crate::authority::AuthorityError;
 use crate::filesystem::rename_exclusive;
 use crate::observation::{failure, io_code, io_failure, io_failure_at, managed_metadata};
 use crate::observations::{ErrorCode, TargetError};
-use crate::resource_models::{Ancestor, Count, Node, ResourceKind, ResourceRef, Revision};
+use crate::resource_models::{
+    Ancestor, Count, Node, ResourceKind, ResourceRef, Revision, outermost,
+};
 use crate::seam::{self, Seam};
 use crate::security::security;
 use crate::state::{hierarchy_conflicts, read_record, resource_key, write_record};
 use crate::stores::StateStore;
-use std::collections::HashMap;
+use crate::validation::portable_path_key;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{
@@ -39,8 +43,23 @@ fn metadata_count(value: u64) -> Count {
 }
 
 pub(crate) fn ancestors(path: &Path) -> Result<Vec<Ancestor>, TargetError> {
-    let mut paths: Vec<&Path> = path.ancestors().skip(1).collect();
-    paths.reverse();
+    resource_ancestors(path, &[])
+}
+
+pub(crate) fn resource_ancestors(
+    destination: &Path,
+    paths: &[&Path],
+) -> Result<Vec<Ancestor>, TargetError> {
+    let mut seen = HashSet::new();
+    let parents = std::iter::once(destination)
+        .chain(paths.iter().copied())
+        .flat_map(|path| {
+            let mut parents = path.ancestors().skip(1).collect::<Vec<_>>();
+            parents.reverse();
+            parents
+        })
+        .filter(|parent| seen.insert(*parent))
+        .collect::<Vec<_>>();
     let capture = |parent: &Path| -> Result<Option<Ancestor>, TargetError> {
         let metadata = match fs::symlink_metadata(parent) {
             Ok(metadata) => metadata,
@@ -67,11 +86,11 @@ pub(crate) fn ancestors(path: &Path) -> Result<Vec<Ancestor>, TargetError> {
         .map(Some)
         .map_err(|error| failure(ErrorCode::InvalidState, error.message(), parent))
     };
-    let first = paths
+    let first = parents
         .iter()
         .map(|parent| capture(parent))
         .collect::<Result<Vec<_>, _>>()?;
-    for (parent, expected) in paths.iter().zip(&first) {
+    for (parent, expected) in parents.iter().zip(&first) {
         if capture(parent)? != *expected {
             return Err(failure(
                 ErrorCode::ConcurrentChange,
@@ -81,21 +100,6 @@ pub(crate) fn ancestors(path: &Path) -> Result<Vec<Ancestor>, TargetError> {
         }
     }
     Ok(first.into_iter().flatten().collect())
-}
-
-pub(crate) fn resource_ancestors(
-    destination: &Path,
-    paths: &[&Path],
-) -> Result<Vec<Ancestor>, TargetError> {
-    let mut result: Vec<Ancestor> = Vec::new();
-    for path in std::iter::once(destination).chain(paths.iter().copied()) {
-        for item in ancestors(path)? {
-            if !result.contains(&item) {
-                result.push(item);
-            }
-        }
-    }
-    Ok(result)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,6 +116,8 @@ struct MetadataSignature {
     changed_seconds: i64,
     changed_nanos: i64,
 }
+
+type Signatures = HashMap<PathBuf, MetadataSignature>;
 
 fn metadata_signature(metadata: &Metadata) -> MetadataSignature {
     MetadataSignature {
@@ -225,7 +231,7 @@ fn directory_children(path: &Path) -> Result<Vec<(String, PathBuf)>, TargetError
     children.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
     let mut keys = std::collections::HashSet::with_capacity(children.len());
     for (name, child) in &children {
-        if !keys.insert(crate::validation::portable_path_key(name)) {
+        if !keys.insert(portable_path_key(name)) {
             return Err(failure(
                 ErrorCode::UnsafePath,
                 "portable filename collision",
@@ -236,15 +242,14 @@ fn directory_children(path: &Path) -> Result<Vec<(String, PathBuf)>, TargetError
     Ok(children)
 }
 
-fn observe_path(
+fn observe_node(
     path: &Path,
     relative: &str,
-    nodes: &mut Vec<Node>,
-    signatures: &mut HashMap<PathBuf, MetadataSignature>,
-) -> Result<(), TargetError> {
+    signatures: &mut Signatures,
+) -> Result<Option<Node>, TargetError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_failure(&error, path)),
     };
     managed_metadata(&metadata, path)?;
@@ -262,47 +267,27 @@ fn observe_path(
     } else {
         Some(read_file(path, &metadata, None)?)
     };
-    nodes.push(
-        Node::new(
-            relative.to_owned(),
-            data,
-            Count::Small(i64::from(metadata.mode() & 0o777)),
-            Count::Small(i64::from(metadata.uid())),
-            Count::Small(i64::from(metadata.gid())),
-            metadata_count(metadata.dev()),
-            metadata_count(metadata.ino()),
-            descriptor.clone(),
-        )
-        .map_err(|error| failure(ErrorCode::InvalidState, error.message(), path))?,
-    );
-    if metadata.is_dir() {
-        let children = directory_children(path)?;
-        let names = children
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect::<Vec<_>>();
-        for (name, child) in children {
-            let child_relative = if relative.is_empty() {
-                name
-            } else {
-                format!("{relative}/{name}")
-            };
-            observe_path(&child, &child_relative, nodes, signatures)?;
-        }
-        let current_names = directory_children(path)?
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect::<Vec<_>>();
-        if current_names != names {
-            return Err(failure(
-                ErrorCode::ConcurrentChange,
-                "directory entries changed",
-                path,
-            ));
-        }
-    }
+    Node::new(
+        relative.to_owned(),
+        data,
+        Count::Small(i64::from(metadata.mode() & 0o777)),
+        Count::Small(i64::from(metadata.uid())),
+        Count::Small(i64::from(metadata.gid())),
+        metadata_count(metadata.dev()),
+        metadata_count(metadata.ino()),
+        descriptor,
+    )
+    .map(Some)
+    .map_err(|error| failure(ErrorCode::InvalidState, error.message(), path))
+}
+
+fn require_observed(
+    path: &Path,
+    descriptor: &[u8],
+    signatures: &Signatures,
+) -> Result<(), TargetError> {
     let current = fs::symlink_metadata(path).map_err(|error| io_failure(&error, path))?;
-    if metadata_signature(&metadata) != metadata_signature(&current) {
+    if signatures.get(path) != Some(&metadata_signature(&current)) {
         return Err(failure(
             ErrorCode::ConcurrentChange,
             "path changed during inspection",
@@ -319,10 +304,54 @@ fn observe_path(
     Ok(())
 }
 
+fn joined(relative: &str, name: &str) -> String {
+    if relative.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{relative}/{name}")
+    }
+}
+
+fn observe_path(
+    path: &Path,
+    relative: &str,
+    nodes: &mut Vec<Node>,
+    signatures: &mut Signatures,
+) -> Result<(), TargetError> {
+    let Some(node) = observe_node(path, relative, signatures)? else {
+        return Ok(());
+    };
+    let descriptor = node.security().to_vec();
+    let is_directory = node.data().is_none();
+    nodes.push(node);
+    if is_directory {
+        let children = directory_children(path)?;
+        let names = children
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        for (name, child) in children {
+            observe_path(&child, &joined(relative, &name), nodes, signatures)?;
+        }
+        let current_names = directory_children(path)?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>();
+        if current_names != names {
+            return Err(failure(
+                ErrorCode::ConcurrentChange,
+                "directory entries changed",
+                path,
+            ));
+        }
+    }
+    require_observed(path, &descriptor, signatures)
+}
+
 fn verify_observed(
     path: &Path,
     revision: &Revision,
-    signatures: &HashMap<PathBuf, MetadataSignature>,
+    signatures: &Signatures,
 ) -> Result<(), TargetError> {
     if revision.nodes().is_empty() {
         return match fs::symlink_metadata(path) {
@@ -442,6 +471,244 @@ pub(crate) fn observe(path: &Path) -> Result<Revision, TargetError> {
         .map_err(|error| failure(ErrorCode::InvalidState, error.message(), path))?;
     verify_observed(path, &revision, &signatures)?;
     Ok(revision)
+}
+
+pub(crate) struct ResourceView {
+    pub(crate) revision: Revision,
+    pub(crate) occupied: HashSet<String>,
+}
+
+#[derive(Default, Eq, PartialEq)]
+struct ContainerWalk {
+    nodes: Vec<Node>,
+    occupied: HashSet<String>,
+    signatures: Signatures,
+}
+
+impl ContainerWalk {
+    fn visit(
+        &mut self,
+        directory: &Path,
+        relative: &str,
+        selected: &[&str],
+    ) -> Result<(), TargetError> {
+        let Some(node) = observe_node(directory, relative, &mut self.signatures)? else {
+            return Ok(());
+        };
+        let descriptor = node.security().to_vec();
+        let is_directory = node.data().is_none();
+        self.nodes.push(node);
+        if !is_directory {
+            return if relative.is_empty() {
+                Ok(())
+            } else {
+                Err(failure(
+                    ErrorCode::UnsafePath,
+                    "expected a directory",
+                    directory,
+                ))
+            };
+        }
+        let mut below = BTreeMap::<&str, Vec<&str>>::new();
+        for selector in selected {
+            let (name, rest) = selector
+                .split_once('/')
+                .map_or((*selector, None), |(name, rest)| (name, Some(rest)));
+            below.entry(name).or_default().extend(rest);
+        }
+        let stored = entry_names(directory)?;
+        below = present_names(directory, &stored, below)?;
+        if stored.len() > below.len() {
+            self.occupied.insert(relative.to_owned());
+        }
+        for (name, rest) in &below {
+            let child = directory.join(name);
+            let child_relative = joined(relative, name);
+            if rest.is_empty() {
+                observe_path(
+                    &child,
+                    &child_relative,
+                    &mut self.nodes,
+                    &mut self.signatures,
+                )?;
+            } else {
+                self.visit(&child, &child_relative, rest)?;
+            }
+        }
+        require_observed(directory, &descriptor, &self.signatures)
+    }
+}
+
+fn entry_names(directory: &Path) -> Result<Vec<OsString>, TargetError> {
+    let mut names = fs::read_dir(directory)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<io::Result<Vec<_>>>()
+        })
+        .map_err(|error| io_failure(&error, directory))?;
+    names.sort();
+    Ok(names)
+}
+
+fn present_names<'a>(
+    directory: &Path,
+    stored: &[OsString],
+    mut selected: BTreeMap<&'a str, Vec<&'a str>>,
+) -> Result<BTreeMap<&'a str, Vec<&'a str>>, TargetError> {
+    let wanted = selected
+        .keys()
+        .map(|name| (portable_path_key(name), *name))
+        .collect::<HashMap<_, _>>();
+    let mut present = BTreeMap::new();
+    for entry in stored.iter().filter_map(|entry| entry.to_str()) {
+        let Some(name) = wanted.get(&portable_path_key(entry)).copied() else {
+            continue;
+        };
+        if present.contains_key(name) {
+            return Err(failure(
+                ErrorCode::UnsafePath,
+                "portable filename collision",
+                directory.join(entry),
+            ));
+        }
+        if name != entry {
+            return Err(spelling_mismatch(directory.join(name)));
+        }
+        present.insert(name, selected.remove(name).unwrap_or_default());
+    }
+    Ok(present)
+}
+
+fn spelling_mismatch(path: PathBuf) -> TargetError {
+    failure(
+        ErrorCode::UnsafePath,
+        "managed directory spelling mismatch",
+        path,
+    )
+}
+
+fn require_one_spelling(root: &Path, selectors: &[String]) -> Result<(), TargetError> {
+    let mut spellings = HashMap::new();
+    for selector in selectors {
+        let ends = selector.match_indices('/').map(|(index, _)| index);
+        for path in ends
+            .filter_map(|end| selector.get(..end))
+            .chain([selector.as_str()])
+        {
+            if *spellings.entry(portable_path_key(path)).or_insert(path) != path {
+                return Err(spelling_mismatch(root.join(path)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn observe_container(root: &Path, selectors: &[String]) -> Result<ResourceView, TargetError> {
+    let selected = outermost(selectors);
+    require_one_spelling(root, &selected)?;
+    let selected = selected.iter().map(String::as_str).collect::<Vec<_>>();
+    let walk = || {
+        let mut walk = ContainerWalk::default();
+        walk.visit(root, "", &selected).map(|()| walk)
+    };
+    let parents = ancestors(root)?;
+    let observed = walk()?;
+    if walk()? != observed {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "path changed during inspection",
+            root,
+        ));
+    }
+    if ancestors(root)? != parents {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "resource ancestor changed",
+            root,
+        ));
+    }
+    let ContainerWalk {
+        mut nodes,
+        occupied,
+        ..
+    } = observed;
+    nodes.sort_by(|left, right| left.path().cmp(right.path()));
+    let revision = Revision::new(nodes)
+        .map_err(|error| failure(ErrorCode::InvalidState, error.message(), root))?;
+    Ok(ResourceView { revision, occupied })
+}
+
+pub(crate) fn observe_resource(
+    reference: &ResourceRef,
+    selectors: &[String],
+) -> Result<ResourceView, TargetError> {
+    if reference.kind() == ResourceKind::SkillContainer {
+        return observe_container(reference.destination(), selectors);
+    }
+    observe(reference.destination()).map(|revision| ResourceView {
+        revision,
+        occupied: HashSet::new(),
+    })
+}
+
+pub(crate) fn resource_path(root: &Path, relative: &str) -> PathBuf {
+    if relative.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(relative)
+    }
+}
+
+fn is_directory(path: &Path) -> Result<bool, TargetError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(io_failure(&error, path)),
+    }
+}
+
+pub(crate) fn is_recorded_directory(root: &Path, node: &Node) -> Result<bool, TargetError> {
+    let path = resource_path(root, node.path());
+    let mut directories = path
+        .ancestors()
+        .take_while(|parent| parent.starts_with(root))
+        .collect::<Vec<_>>();
+    directories.reverse();
+    for directory in directories {
+        if !is_directory(directory)? {
+            return Ok(false);
+        }
+    }
+    match observe_node(&path, node.path(), &mut Signatures::new()) {
+        Ok(current) => Ok(current.as_ref() == Some(node)),
+        Err(error) if matches!(error.code(), ErrorCode::UnsafePath | ErrorCode::Unsupported) => {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn require_resource(
+    reference: &ResourceRef,
+    selectors: &[String],
+    revision: &Revision,
+) -> Result<(), TargetError> {
+    if &observe_resource(reference, selectors)?.revision != revision {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "complete resource revision changed",
+            reference.destination(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn require(path: &Path, revision: &Revision) -> Result<(), TargetError> {
@@ -648,8 +915,31 @@ pub(crate) fn validate_kind(reference: &ResourceRef) -> Result<(), TargetError> 
     Ok(())
 }
 
-pub fn admit(store: &dyn StateStore, reference: &ResourceRef) -> Result<(), TargetError> {
+pub(crate) fn fences(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+    selectors: &[String],
+) -> Result<Vec<PathBuf>, TargetError> {
     let authority = reference.authority_checked().map_err(error_detail)?;
+    let subtrees = (reference.kind() == ResourceKind::SkillContainer).then(|| outermost(selectors));
+    hierarchy_conflicts(
+        store,
+        &authority,
+        reference.kind() != ResourceKind::Document,
+        subtrees.as_deref(),
+    )
+}
+
+pub fn admit(store: &dyn StateStore, reference: &ResourceRef) -> Result<(), TargetError> {
+    admit_subtrees(store, reference, &[])
+}
+
+pub(crate) fn admit_subtrees(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+    selectors: &[String],
+) -> Result<(), TargetError> {
+    reference.authority_checked().map_err(error_detail)?;
     let key = resource_key(reference.destination(), "authority");
     match read_record::<ResourceRef>(store, &key, "ResourceRef")? {
         None => write_record(store, &key, reference, None)?,
@@ -663,8 +953,7 @@ pub fn admit(store: &dyn StateStore, reference: &ResourceRef) -> Result<(), Targ
         Some(_) => {}
     }
     validate_kind(reference)?;
-    let whole_tree = reference.kind() != ResourceKind::Document;
-    let conflicts = hierarchy_conflicts(store, &authority, whole_tree)?;
+    let conflicts = fences(store, reference, selectors)?;
     if let Some(conflict) = conflicts.first() {
         return Err(failure(
             ErrorCode::Conflict,

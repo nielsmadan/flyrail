@@ -26,6 +26,7 @@ type ResourcePlan struct {
 	recoveryPaths        []string
 	requireExisting      bool
 	err                  *TargetError
+	selectors            []string
 }
 
 func newResourcePlan(p ResourcePlan) (ResourcePlan, error) {
@@ -37,6 +38,7 @@ func newResourcePlan(p ResourcePlan) (ResourcePlan, error) {
 	}
 	p.ancestors = slices.Clone(p.ancestors)
 	p.recoveryPaths = slices.Clone(p.recoveryPaths)
+	p.selectors = slices.Clone(p.selectors)
 	return p, nil
 }
 
@@ -367,14 +369,14 @@ func absentPath(path string) bool {
 	return notFound(err)
 }
 
-func matchingPreparation(st store.Store, prepared *preparation, recorded journal) (preparation, *TargetError) {
-	if prepared == nil || !resourceRefsEqual(prepared.resource, recorded.resource) || prepared.transactionID != recorded.receipt.transactionID {
+func matchingPreparation(st store.Store, prepared *preparation, recorded transactionJournal) (preparation, *TargetError) {
+	if prepared == nil || !resourceRefsEqual(prepared.resource, recorded.reference()) || prepared.transactionID != recorded.intended().transactionID {
 		return preparation{}, stateFailure(st, CodeInvalidState, "transaction record has no matching preparation")
 	}
 	return *prepared, nil
 }
 
-func transactionRecords(ctx context.Context, st store.Store, reference ResourceRef) (*preparation, *journal, *TargetError) {
+func transactionRecords(ctx context.Context, st store.Store, reference ResourceRef) (*preparation, transactionJournal, *TargetError) {
 	prepared, hasPreparation, failed := readRecord(ctx, st, preparationKey(reference), "Preparation", preparationFromState)
 	if failed != nil {
 		return nil, nil, failed
@@ -386,11 +388,11 @@ func transactionRecords(ctx context.Context, st store.Store, reference ResourceR
 			return nil, nil, unrecognizedDirectory(st)
 		}
 	}
-	recorded, hasJournal, failed := readRecord(ctx, st, journalKey(reference), "Journal", journalFromState)
+	recorded, failed := readJournal(ctx, st, reference)
 	if failed != nil {
 		return nil, nil, failed
 	}
-	if !hasJournal {
+	if recorded == nil {
 		return selected, nil, nil
 	}
 	if selected != nil && !knownPreparation(st, *selected) {
@@ -399,7 +401,7 @@ func transactionRecords(ctx context.Context, st store.Store, reference ResourceR
 	if _, failed := matchingPreparation(st, selected, recorded); failed != nil {
 		return nil, nil, failed
 	}
-	return selected, &recorded, nil
+	return selected, recorded, nil
 }
 
 func pendingRecovery(ctx context.Context, st store.Store, reference ResourceRef) ([]string, *TargetError) {
@@ -427,7 +429,71 @@ func storedReceipt(ctx context.Context, st store.Store, reference ResourceRef) (
 	return &recorded, nil
 }
 
-func summarizeResource(ctx context.Context, st store.Store, reference ResourceRef) (resourceSummary, *TargetError) {
+func recordedSelectors(ctx context.Context, st store.Store, reference ResourceRef, identifier string) ([]string, *TargetError) {
+	if reference.Kind != ResourceSkillContainer {
+		return nil, nil
+	}
+	recorded, failed := storedReceipt(ctx, st, reference)
+	return ownedSelectors(recorded, identifier), failed
+}
+
+func ownedSelectors(recorded *receipt, identifier string) []string {
+	if recorded == nil {
+		return nil
+	}
+	var selectors []string
+	for _, owned := range recorded.claims {
+		if selector, ok := subtreeOf(owned.claim); ok && owned.bundleID == identifier {
+			selectors = append(selectors, selector)
+		}
+	}
+	return selectors
+}
+
+// Observes every other owner's subtree on its own, so an unreadable one is left out.
+func observeSummary(reference ResourceRef, recorded *receipt, identifier string) (revision, *TargetError) {
+	own, failed := observeResource(reference, ownedSelectors(recorded, identifier))
+	if failed != nil || reference.Kind != ResourceSkillContainer || recorded == nil {
+		return own.revision, failed
+	}
+	observations := [][]node{own.revision.nodes}
+	for _, owned := range recorded.claims {
+		selector, ok := subtreeOf(owned.claim)
+		if !ok || owned.bundleID == identifier {
+			continue
+		}
+		other, failed := observeContainer(reference.Destination, []string{selector})
+		switch {
+		case failed != nil && failed.Code == CodeConcurrentChange:
+			return revision{}, failed
+		case failed == nil:
+			observations = append(observations, other.revision.nodes)
+		}
+	}
+	return mergeObservations(reference.Destination, observations)
+}
+
+func mergeObservations(root string, observations [][]node) (revision, *TargetError) {
+	var nodes []node
+	known := map[string]node{}
+	for _, item := range slices.Concat(observations...) {
+		recorded, found := known[item.path]
+		switch {
+		case !found:
+			known[item.path] = item
+			nodes = append(nodes, item)
+		case !recorded.equal(item):
+			return revision{}, revisionChanged(nodePath(root, item))
+		}
+	}
+	combined, err := orderedRevision(nodes)
+	if err != nil {
+		return revision{}, invalidAt(err, root)
+	}
+	return combined, nil
+}
+
+func summarizeResource(ctx context.Context, st store.Store, reference ResourceRef, identifier string) (resourceSummary, *TargetError) {
 	recoveryPaths, failed := pendingRecovery(ctx, st, reference)
 	if failed != nil {
 		return resourceSummary{}, failed
@@ -436,7 +502,7 @@ func summarizeResource(ctx context.Context, st store.Store, reference ResourceRe
 	if failed != nil {
 		return resourceSummary{}, failed
 	}
-	current, failed := observe(reference.Destination)
+	current, failed := observeSummary(reference, recorded, identifier)
 	if failed != nil {
 		return resourceSummary{}, failed
 	}
@@ -505,7 +571,12 @@ func ownsBelow(path, selector string) bool {
 	return path == "" || strings.HasPrefix(selector, path+"/")
 }
 
-func containerProvenance(before, after revision, previous *receipt, claims []ownedClaim) (revision, []node, error) {
+func leadsTo(path string, selectors []string) bool {
+	return slices.ContainsFunc(selectors, func(selector string) bool { return ownsBelow(path, selector) })
+}
+
+func containerProvenance(snapshot resourceSnapshot, after revision, claims []ownedClaim) (revision, []node, error) {
+	before, previous := snapshot.before, snapshot.previous
 	existing := make(map[string]node, len(before.nodes))
 	for _, item := range before.nodes {
 		existing[item.path] = item
@@ -513,7 +584,8 @@ func containerProvenance(before, after revision, previous *receipt, claims []own
 	created := map[string]node{}
 	if previous != nil {
 		for _, item := range previous.createdDirectories {
-			if current, ok := existing[item.path]; ok && current.equal(item) {
+			current, observed := existing[item.path]
+			if observed && current.equal(item) || len(existing) > 0 && !leadsTo(item.path, snapshot.selectors) {
 				created[item.path] = item
 			}
 		}
@@ -529,10 +601,7 @@ func containerProvenance(before, after revision, previous *receipt, claims []own
 		nodes[item.path] = item
 	}
 	for _, item := range after.nodes {
-		if _, seen := existing[item.path]; item.hasData || seen {
-			continue
-		}
-		if slices.ContainsFunc(selectors, func(selector string) bool { return ownsBelow(item.path, selector) }) {
+		if _, seen := existing[item.path]; !item.hasData && !seen && leadsTo(item.path, selectors) {
 			created[item.path] = item
 		}
 	}
@@ -540,11 +609,11 @@ func containerProvenance(before, after revision, previous *receipt, claims []own
 	slices.Reverse(paths)
 	var retained []node
 	for _, path := range paths {
-		if slices.ContainsFunc(selectors, func(selector string) bool { return ownsBelow(path, selector) }) {
+		if leadsTo(path, selectors) {
 			retained = append(retained, created[path])
 			continue
 		}
-		inUse := false
+		inUse := snapshot.occupied[path]
 		for other := range nodes {
 			if other != path && (path == "" || strings.HasPrefix(other, path+"/")) {
 				inUse = true
@@ -563,6 +632,25 @@ func containerProvenance(before, after revision, previous *receipt, claims []own
 		return revision{}, nil, err
 	}
 	return final, retained, nil
+}
+
+func selectedPaths(reference ResourceRef, selectors []string) []string {
+	paths := make([]string, 0, len(selectors))
+	for _, selector := range selectors {
+		paths = append(paths, pathx.Join(reference.Destination, selector))
+	}
+	return paths
+}
+
+func (p ResourcePlan) subtreePaths() []string {
+	if _, isFile := p.before.data(); isFile || p.resource.Kind != ResourceSkillContainer {
+		return nil
+	}
+	return selectedPaths(p.resource, p.selectors)
+}
+
+func planAncestors(plan ResourcePlan) ([]ancestor, *TargetError) {
+	return resourceAncestors(plan.resource.Destination, append(plan.subtreePaths(), pathx.Join(plan.transactionDirectory, "staging"))...)
 }
 
 func newTransactionID() string {
@@ -868,9 +956,11 @@ type resourceSnapshot struct {
 	before        revision
 	previous      *receipt
 	recoveryPaths []string
+	selectors     []string
+	occupied      map[string]bool
 }
 
-func snapshotResource(ctx context.Context, st store.Store, reference ResourceRef) (resourceSnapshot, *TargetError) {
+func snapshotResource(ctx context.Context, st store.Store, reference ResourceRef, identifier string, desired []string) (resourceSnapshot, *TargetError) {
 	destination := reference.Destination
 	if ctx != nil && ctx.Err() != nil {
 		return resourceSnapshot{}, newTargetError(CodeIOError, ctx.Err().Error(), destination, 0, ctx.Err())
@@ -883,15 +973,28 @@ func snapshotResource(ctx context.Context, st store.Store, reference ResourceRef
 	if failed != nil {
 		return resourceSnapshot{}, failed
 	}
-	before, failed := observe(destination)
+	selectors := outermost(slices.Concat(ownedSelectors(previous, identifier), desired))
+	view, failed := observeResource(reference, selectors)
 	if failed != nil {
 		return resourceSnapshot{}, failed
 	}
-	return resourceSnapshot{before: before, previous: previous, recoveryPaths: recoveryPaths}, nil
+	return resourceSnapshot{
+		before: view.revision, previous: previous, recoveryPaths: recoveryPaths, selectors: selectors, occupied: view.occupied,
+	}, nil
+}
+
+func artifactSelectors(artifacts []RenderedArtifact) []string {
+	var selectors []string
+	for _, artifact := range artifacts {
+		if artifact.subtree != "" {
+			selectors = append(selectors, artifact.subtree)
+		}
+	}
+	return selectors
 }
 
 func planResource(ctx context.Context, st store.Store, in planInputs) (ResourcePlan, *TargetError) {
-	snapshot, failed := snapshotResource(ctx, st, in.reference)
+	snapshot, failed := snapshotResource(ctx, st, in.reference, in.identifier, artifactSelectors(in.artifacts))
 	if failed != nil {
 		return ResourcePlan{}, failed
 	}
@@ -962,7 +1065,7 @@ func planObservedResource(st store.Store, in planInputs, snapshot resourceSnapsh
 	}
 	if !preserveOnly && reference.Kind == ResourceSkillContainer && s.err == nil {
 		var err error
-		if s.after, createdDirectories, err = containerProvenance(before, s.after, previous, s.result); err != nil {
+		if s.after, createdDirectories, err = containerProvenance(snapshot, s.after, s.result); err != nil {
 			return ResourcePlan{}, s.invalid(err)
 		}
 	}
@@ -991,26 +1094,26 @@ func planObservedResource(st store.Store, in planInputs, snapshot resourceSnapsh
 	if failed != nil {
 		return ResourcePlan{}, failed
 	}
-	captured, failed := resourceAncestors(destination, pathx.Join(directory, "staging"))
-	if failed != nil {
-		return ResourcePlan{}, failed
-	}
 	plan, err := newResourcePlan(ResourcePlan{
 		resource:             reference,
 		before:               before,
 		after:                after,
 		previous:             previous,
 		receipt:              planned,
-		ancestors:            captured,
 		transactionDirectory: directory,
 		recoveryPaths:        snapshot.recoveryPaths,
 		requireExisting:      required,
 		err:                  s.err,
+		selectors:            snapshot.selectors,
 	})
 	if err != nil {
 		return ResourcePlan{}, s.invalid(err)
 	}
-	return plan, nil
+	captured, failed := planAncestors(plan)
+	if failed != nil {
+		return ResourcePlan{}, failed
+	}
+	return plan.withAncestors(captured), nil
 }
 
 // The order resource locks are taken in.

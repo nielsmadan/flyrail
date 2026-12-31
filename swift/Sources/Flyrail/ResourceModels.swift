@@ -436,6 +436,22 @@ public struct Index: Sendable, Hashable {
     }
 }
 
+package func requireJournalReceipts(_ resource: ResourceRef, previous: Receipt?, receipt: Receipt) throws {
+    guard receipt.resource == resource, previous == nil || previous?.resource == resource else {
+        throw FlyrailValueError("journal receipt resources disagree")
+    }
+}
+
+package func requireCompleteContent(
+    before: Revision, staged: Revision, published: Revision, backup: Revision,
+) throws {
+    guard try before.contentDigest == backup.contentDigest,
+          try staged.contentDigest == published.contentDigest
+    else {
+        throw FlyrailValueError("journal private revisions must retain complete content")
+    }
+}
+
 public struct Journal: Sendable, Hashable {
     public let resource: ResourceRef
     public let previous: Receipt?
@@ -451,15 +467,9 @@ public struct Journal: Sendable, Hashable {
         resource: ResourceRef, previous: Receipt?, receipt: Receipt, before: Revision, staged: Revision,
         published: Revision, backup: Revision, ancestors: [Ancestor], schemaVersion: Int = 2,
     ) throws {
-        guard receipt.resource == resource, previous == nil || previous?.resource == resource else {
-            throw FlyrailValueError("journal receipt resources disagree")
-        }
+        try requireJournalReceipts(resource, previous: previous, receipt: receipt)
         guard schemaVersion == 2 else { throw FlyrailValueError("journal schema must be 2") }
-        guard try before.contentDigest == backup.contentDigest,
-              try staged.contentDigest == published.contentDigest
-        else {
-            throw FlyrailValueError("journal private revisions must retain complete content")
-        }
+        try requireCompleteContent(before: before, staged: staged, published: published, backup: backup)
         self.resource = resource
         self.previous = previous
         self.receipt = receipt

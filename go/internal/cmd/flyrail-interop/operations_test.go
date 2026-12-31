@@ -126,6 +126,7 @@ func TestWriteRejectsInvalidSeamCombinations(t *testing.T) {
 		{[]string{"--large", "1048577"}, "large payload size must not exceed 1048576"},
 		{[]string{"--large", "-1"}, "large payload size must be nonnegative"},
 		{[]string{"--kind", "tree", "--section", "guide"}, "tree resources cannot have a section"},
+		{[]string{"--subtrees", "alpha", "--kind", "tree"}, "--subtrees cannot be combined with --kind, --section or --mode"},
 		{[]string{"--agent", "codex"}, "--agent and --node require --source"},
 	}
 	for _, tc := range cases {

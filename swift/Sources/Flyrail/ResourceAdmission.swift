@@ -5,12 +5,25 @@ package struct ResourceState: Sendable, Equatable {
     package let revision: Revision
     package let receipt: Receipt?
     package let recoveryPaths: [ResourcePath]
+    package let selectors: [String]
+    package let occupied: Set<String>
+
+    package init(
+        revision: Revision, receipt: Receipt?, recoveryPaths: [ResourcePath], selectors: [String] = [],
+        occupied: Set<String> = [],
+    ) {
+        self.revision = revision
+        self.receipt = receipt
+        self.recoveryPaths = recoveryPaths
+        self.selectors = selectors
+        self.occupied = occupied
+    }
 }
 
 package enum ResourceAdmission {
-    package static func admit(_ resource: ResourceRef, store: any StateStore) throws {
+    package static func admit(_ resource: ResourceRef, store: any StateStore, selectors: [String] = []) throws {
         let destination = resource.destination
-        let authority = try checkedAuthority(resource)
+        _ = try checkedAuthority(resource)
         if let current = try StateRecords.authority(store, destination) {
             guard current == resource else {
                 throw nativeFailure(.invalidState, "authority identity disagrees", destination)
@@ -21,7 +34,7 @@ package enum ResourceAdmission {
             )
         }
         try validateKind(resource)
-        let conflicts = try hierarchyConflicts(authority, store: store, wholeTree: resource.kind != .document)
+        let conflicts = try fences(resource, store: store, selectors: selectors)
         if let first = conflicts.first {
             throw nativeFailure(.conflict, "ancestor or descendant resource conflicts", first)
         }
@@ -46,8 +59,17 @@ package enum ResourceAdmission {
         }
     }
 
+    package static func fences(
+        _ resource: ResourceRef, store: any StateStore, selectors: [String],
+    ) throws -> [ResourcePath] {
+        try hierarchyConflicts(
+            checkedAuthority(resource), store: store, wholeTree: resource.kind != .document,
+            subtrees: resource.kind == .skillContainer ? outermost(selectors) : nil,
+        )
+    }
+
     package static func hierarchyConflicts(
-        _ authority: ResourceAuthority, store: any StateStore, wholeTree: Bool,
+        _ authority: ResourceAuthority, store: any StateStore, wholeTree: Bool, subtrees: [String]? = nil,
     ) throws -> [ResourcePath] {
         let destination = authority.destination
         let parts = try NativeFilesystem.components(destination)
@@ -69,7 +91,9 @@ package enum ResourceAdmission {
         }
         var metadata = stat()
         if try NativeFilesystem.withName(destination.platformBytes, { fstatat(AT_FDCWD, $0, &metadata, 0) }) == 0 {
-            conflicts += try NativeTransactionDirectory.entries(inside: destination)
+            conflicts += try subtrees.map {
+                try NativeTransactionDirectory.entries(inside: destination, subtrees: $0)
+            } ?? NativeTransactionDirectory.entries(inside: destination)
         }
         return Array(Set(conflicts)).sorted { $0.platformBytes.lexicographicallyPrecedes($1.platformBytes) }
     }
@@ -82,13 +106,63 @@ package enum ResourceAdmission {
         return receipt
     }
 
-    package static func observe(_ resource: ResourceRef, store: any StateStore) throws -> ResourceState {
+    package static func ownedSelectors(_ receipt: Receipt?, bundleID: String) -> [String] {
+        (receipt?.claims ?? []).filter { $0.bundleID == bundleID }.compactMap(\.claim.subtree)
+    }
+
+    package static func observe(
+        _ resource: ResourceRef, store: any StateStore, bundleID: String = "", desired: [String] = [],
+    ) throws -> ResourceState {
         let recoveryPaths = try ResourceTransaction.pendingRecovery(resource, store: store)
         let receipt = try storedReceipt(resource, store: store)
-        return try ResourceState(
-            revision: NativeObservation.snapshot(resource.destination).revision,
-            receipt: receipt,
-            recoveryPaths: recoveryPaths,
+        let selectors = outermost(ownedSelectors(receipt, bundleID: bundleID) + desired)
+        let observed = try NativeObservation.resource(resource, selectors: selectors)
+        return ResourceState(
+            revision: observed.revision, receipt: receipt, recoveryPaths: recoveryPaths,
+            selectors: selectors, occupied: observed.occupied,
         )
+    }
+
+    package static func summary(
+        _ resource: ResourceRef, store: any StateStore, bundleID: String,
+    ) throws -> ResourceState {
+        let recoveryPaths = try ResourceTransaction.pendingRecovery(resource, store: store)
+        let receipt = try storedReceipt(resource, store: store)
+        let owned = ownedSelectors(receipt, bundleID: bundleID)
+        let foreign = (receipt?.claims ?? []).filter { $0.bundleID != bundleID }.compactMap(\.claim.subtree)
+        let observed = try NativeObservation.resource(resource, selectors: owned).revision
+        let others = try foreign.compactMap { try readable($0, in: resource) }
+        return try ResourceState(
+            revision: merged([observed] + others, at: resource.destination),
+            receipt: receipt, recoveryPaths: recoveryPaths,
+        )
+    }
+
+    package static func merged(_ revisions: [Revision], at root: ResourcePath) throws -> Revision {
+        let nodes = try Dictionary(revisions.flatMap(\.nodes).map { ($0.path, $0) }) { first, second in
+            guard first == second else {
+                let path = try second.path.isEmpty ? root : appendPath(root, second.path)
+                throw nativeFailure(.concurrentChange, "path changed during inspection", path)
+            }
+            return first
+        }
+        return try Revision(nodes: nodes.values.sorted { utf8Less($0.path, $1.path) })
+    }
+
+    private static func readable(_ selector: String, in resource: ResourceRef) throws -> Revision? {
+        do {
+            return try NativeObservation.container(resource.destination, selectors: [selector]).revision
+        } catch let error as TargetError where error.code != .concurrentChange {
+            return nil
+        }
+    }
+}
+
+package extension Claim {
+    var subtree: String? {
+        if case let .subtree(path) = selector {
+            return path
+        }
+        return nil
     }
 }

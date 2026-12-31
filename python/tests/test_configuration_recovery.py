@@ -38,10 +38,15 @@ from flyrail._observation import ObservationFailure
 from flyrail._resource_io import move as native_move
 from flyrail._resource_io import observe, require_unchanged_since
 from flyrail._resource_io import write_revision as native_write_revision
-from flyrail._resource_models import Revision
+from flyrail._resource_models import Receipt, ResourceKind, ResourceRef, Revision
 from flyrail._resource_plan import plan_resource as native_plan_resource
 from flyrail._security import replace_file as native_replace_file
-from flyrail._state import choose_transaction_directory, resource_key
+from flyrail._state import (
+    choose_transaction_directory,
+    read_record,
+    resource_key,
+    write_record,
+)
 from flyrail.configuration import ResourcePlan
 from flyrail.stores import StateStore
 
@@ -51,7 +56,7 @@ pytestmark = pytest.mark.integration
 def live_writer(root: str, channel: Connection) -> None:
     original = tx.prepare
 
-    def prepare(store: StateStore, plan: ResourcePlan) -> tx.Journal:
+    def prepare(store: StateStore, plan: ResourcePlan) -> tx.AnyJournal:
         journal = original(store, plan)
         channel.send("journal-ready")
         if not channel.poll(20):
@@ -130,7 +135,7 @@ def crash_worker(root: str, boundary: str) -> None:
     original_move = native_move
     original_publish_receipt = tx.publish_receipt
 
-    def prepare(store: StateStore, plan: ResourcePlan) -> tx.Journal:
+    def prepare(store: StateStore, plan: ResourcePlan) -> tx.AnyJournal:
         journal = original_prepare(store, plan)
         if boundary == "prepared":
             os._exit(77)
@@ -141,7 +146,7 @@ def crash_worker(root: str, boundary: str) -> None:
         if boundary == "backup" and destination.parent.name == "backup":
             os._exit(77)
 
-    def publish_receipt(store: StateStore, journal: tx.Journal) -> None:
+    def publish_receipt(store: StateStore, journal: tx.AnyJournal) -> None:
         if boundary == "published":
             os._exit(77)
         original_publish_receipt(store, journal)
@@ -200,7 +205,7 @@ def test_foreign_edits_at_publication_boundaries_are_never_overwritten(
         destination.write_bytes(destination.read_bytes() + foreign)
         injected = True
 
-    def prepare(store: StateStore, plan: ResourcePlan) -> tx.Journal:
+    def prepare(store: StateStore, plan: ResourcePlan) -> tx.AnyJournal:
         journal = original_prepare(store, plan)
         if seam == "prepare":
             append_foreign(path)
@@ -219,7 +224,7 @@ def test_foreign_edits_at_publication_boundaries_are_never_overwritten(
         if seam == "backup":
             append_foreign(backup)
 
-    def publish_receipt(store: StateStore, journal: tx.Journal) -> None:
+    def publish_receipt(store: StateStore, journal: tx.AnyJournal) -> None:
         nonlocal injected
         if seam == "published":
             append_foreign(path)
@@ -258,7 +263,7 @@ def test_later_edits_after_receipt_commit_survive_cleanup_retry(
     target = InstallationTarget(DirectoryStore(tmp_path / "index"))
     original_cleanup = tx.cleanup
 
-    def fail(store: StateStore, journal: tx.Journal) -> None:
+    def fail(store: StateStore, journal: tx.AnyJournal) -> None:
         path.write_bytes(path.read_bytes() + b"user after commit\n")
         raise OSError(errno.EIO, "cleanup failed")
 
@@ -291,7 +296,7 @@ def test_partial_index_union_and_dependency_retirement_preserve_referenced_old_a
     assert sync(bundle(), revision(old_asset), target).status is OperationStatus.APPLIED
     original_publish = tx.publish
 
-    def fail(store: StateStore, journal: tx.Journal) -> None:
+    def fail(store: StateStore, journal: tx.AnyJournal) -> None:
         if journal.resource.destination == path:
             raise OSError(errno.EIO, "reference publication failed")
         original_publish(store, journal)
@@ -318,7 +323,7 @@ def test_equal_byte_adoption_journals_ownership_transition(
     journals = []
     original = tx.prepare
 
-    def capture(store: StateStore, plan: ResourcePlan) -> tx.Journal:
+    def capture(store: StateStore, plan: ResourcePlan) -> tx.AnyJournal:
         journal = original(store, plan)
         journals.append(journal)
         return journal
@@ -482,7 +487,7 @@ def _replacement_setup(
 
 
 def _crash_before_publication(monkeypatch: pytest.MonkeyPatch) -> None:
-    def interrupted(store: StateStore, journal: tx.Journal) -> None:
+    def interrupted(store: StateStore, journal: tx.AnyJournal) -> None:
         raise SystemExit("interrupted publication")
 
     monkeypatch.setattr(lifecycle, "publish", interrupted)
@@ -628,3 +633,17 @@ def test_birth_time_is_compared_only_on_macos(
         assert refused.value.error.code is ErrorCode.RECOVERY_NEEDED
     else:
         require_unchanged_since(path, revision, boundary)
+
+
+def test_recovery_leaves_another_resource_receipt_for_inspection(tmp_path: Path) -> None:
+    path, store = tmp_path / "AGENTS.md", DirectoryStore(tmp_path / "state")
+    target = InstallationTarget(store)
+    assert sync(bundle(), rendered(path), target).status is OperationStatus.APPLIED
+    other = ResourceRef(tmp_path / "other.md", ResourceKind.DOCUMENT)
+    write_record(
+        store,
+        resource_key(path, "receipt"),
+        Receipt(other, "1" * 32),
+        expected=read_record(store, resource_key(path, "receipt"), Receipt),
+    )
+    assert recover_installation("team", target).status is OperationStatus.UNCHANGED

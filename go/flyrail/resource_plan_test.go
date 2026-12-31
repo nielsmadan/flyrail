@@ -59,7 +59,7 @@ func admittedResource(t *testing.T, st store.Store, artifact RenderedArtifact) R
 	t.Helper()
 	reference, failed := resourceOf(t.Context(), artifact)
 	mustSucceed(t, failed)
-	mustSucceed(t, admit(t.Context(), st, reference))
+	mustSucceed(t, admit(t.Context(), st, reference, nil))
 	return reference
 }
 
@@ -86,6 +86,25 @@ func planFor(t *testing.T, st store.Store, reference ResourceRef, c planCase) Re
 	return planned
 }
 
+func commitContainer(t *testing.T, planned ResourcePlan) receipt {
+	t.Helper()
+	destination := planned.resource.Destination
+	for _, item := range missingNodes(planned.after, planned.before, planned.selectors) {
+		mkdir(t, nodePath(destination, item))
+	}
+	for _, selector := range planned.selectors {
+		path := filepath.Join(destination, selector)
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		_, failed := writeRevision(path, must(selectedRevision(planned.after, selector, true)))
+		mustSucceed(t, failed)
+	}
+	view, failed := observeContainer(destination, planned.selectors)
+	mustSucceed(t, failed)
+	return must(receiptWithIdentities(planned.receipt, view.revision.nodes))
+}
+
 func commit(t *testing.T, st store.Store, planned ResourcePlan) {
 	t.Helper()
 	if planned.err != nil {
@@ -93,7 +112,9 @@ func commit(t *testing.T, st store.Store, planned ResourcePlan) {
 	}
 	destination := planned.resource.Destination
 	recorded := planned.receipt
-	if !planned.after.equal(planned.before) {
+	if planned.resource.Kind == ResourceSkillContainer {
+		recorded = commitContainer(t, planned)
+	} else if !planned.after.equal(planned.before) {
 		if err := os.RemoveAll(destination); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +157,7 @@ func TestPlansCreationObservationAndSourceFreeRemoval(t *testing.T) {
 		t.Errorf("transaction directory = %q", created.TransactionDirectory())
 	}
 	commit(t, st, created)
-	summary, failed := summarizeResource(t.Context(), st, reference)
+	summary, failed := summarizeResource(t.Context(), st, reference, "team")
 	mustSucceed(t, failed)
 	if summary.claims[0].Status != EditCurrent || len(summary.recoveryPaths) != 0 {
 		t.Errorf("summary = %+v", summary)
@@ -205,9 +226,9 @@ func TestPlansRetargetingAsRetirementAndCreationInOneStore(t *testing.T) {
 	if diff := cmp.Diff(map[string]string{first: "first baseline\n", second: "generated\n"}, contents); diff != "" {
 		t.Errorf("retargeted destinations (-want +got):\n%s", diff)
 	}
-	firstSummary, failed := summarizeResource(t.Context(), st, firstRef)
+	firstSummary, failed := summarizeResource(t.Context(), st, firstRef, "team")
 	mustSucceed(t, failed)
-	secondSummary, failed := summarizeResource(t.Context(), st, secondRef)
+	secondSummary, failed := summarizeResource(t.Context(), st, secondRef, "team")
 	mustSucceed(t, failed)
 	if len(firstSummary.claims) != 0 || len(secondSummary.claims) != 1 || secondSummary.claims[0].Status != EditCurrent {
 		t.Errorf("summaries = %+v, %+v", firstSummary, secondSummary)
@@ -256,7 +277,7 @@ func TestPlansSharedDocumentEditsAndDetectsLocalModification(t *testing.T) {
 	if data, _ := replaced.after.data(); string(data) != want {
 		t.Errorf("replacing plan document = %q", data)
 	}
-	summary, failed := summarizeResource(t.Context(), st, reference)
+	summary, failed := summarizeResource(t.Context(), st, reference, "team")
 	mustSucceed(t, failed)
 	if summary.claims[0].Status != EditModified {
 		t.Errorf("summary status = %s", summary.claims[0].Status)
@@ -329,7 +350,7 @@ func TestWholeResourcePlansRefuseLocalModificationsUnlessReplacing(t *testing.T)
 	if data, _ := replaced.after.data(); replaced.Err() != nil || string(data) != "generated\n" {
 		t.Errorf("replacing plan = %v, %q", replaced.Err(), data)
 	}
-	summary, failed := summarizeResource(t.Context(), st, reference)
+	summary, failed := summarizeResource(t.Context(), st, reference, "team")
 	mustSucceed(t, failed)
 	if summary.claims[0].Status != EditModified {
 		t.Errorf("summary status = %s", summary.claims[0].Status)
@@ -440,7 +461,7 @@ func TestContainerProvenanceKeepsDirectoriesOthersStillUse(t *testing.T) {
 	for _, item := range removal.after.nodes {
 		paths = append(paths, item.path)
 	}
-	if diff := cmp.Diff([]string{"", "foreign", "foreign/SKILL.md"}, paths); diff != "" {
+	if diff := cmp.Diff([]string{""}, paths); diff != "" {
 		t.Errorf("removal keeps (-want +got):\n%s", diff)
 	}
 }
@@ -576,5 +597,31 @@ func TestDestinationOrderSortsByPosixSpelling(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"/a/y", "/a/z", "/b/x"}) || refs[0].Destination != "/b/x" {
 		t.Errorf("destination order = %v; input %v", got, refs)
+	}
+}
+
+func TestMergedObservationsMustAgreeOnTheirCommonDirectories(t *testing.T) {
+	root := filepath.Join(tempRoot(t), "skills")
+	observed := func(name string) []node {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		view, failed := observeContainer(root, []string{name})
+		if failed != nil {
+			t.Fatal(failed)
+		}
+		return view.revision.nodes
+	}
+	alpha, beta := observed("alpha"), observed("beta")
+	combined, failed := mergeObservations(root, [][]node{alpha, beta})
+	if failed != nil || len(combined.nodes) != 3 {
+		t.Fatalf("mergeObservations = %d nodes, %v, want 3", len(combined.nodes), failed)
+	}
+	if err := os.Chmod(root, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	if _, failed := mergeObservations(root, [][]node{alpha, observed("beta")}); failed == nil || failed.Code != CodeConcurrentChange {
+		t.Fatalf("mergeObservations after a change = %v, want %v", failed, CodeConcurrentChange)
 	}
 }

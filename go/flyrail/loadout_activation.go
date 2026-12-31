@@ -138,7 +138,7 @@ func settledLoadoutResources(ctx context.Context, target *InstallationTarget, re
 	if failed != nil {
 		return nil, nil, nil, failed
 	}
-	snapshots, failed := snapshotResources(ctx, target.store, refs, completed)
+	snapshots, failed := snapshotResources(ctx, target.store, recorded.bundleID, nil, refs, completed)
 	return snapshots, remaining, completed, failed
 }
 

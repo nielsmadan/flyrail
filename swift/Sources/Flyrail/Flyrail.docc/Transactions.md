@@ -63,6 +63,48 @@ the journal and finally the preparation. Index completion follows all resource c
 A later failure leaves successful receipts authoritative and pending membership
 discoverable.
 
+## Skill containers
+
+A skill container is a directory that other tools and people also write to, so its
+transaction covers only the selected skill subtrees. Its record is a
+`SubtreeJournal` with one `SubtreeChange` for each selected subtree. Entries
+next to those subtrees are never opened, followed or moved, and links among them
+do not affect the operation. A link at a selected skill, inside it or at a directory
+leading to it is refused with `unsafe_path`, and so is an entry whose name differs
+from a selected one only in case or Unicode form.
+
+Changed subtrees are staged and backed up as `subtree-<n>` and moved one at a time.
+Missing parent directories are staged empty as `directory-<n>` and renamed into
+place before the first subtree moves. The ancestors are checked again before each
+move. One receipt commits all subtrees of the container.
+
+A directory that Flyrail created is removed after the receipt that releases it
+commits, and only while it is empty and still has the recorded identity. One that
+cannot be checked or removed stays in place and does not stop the cleanup. If its
+path is now a link or a file, cleanup skips it without reading it. Recovery and
+removal of an installation finish a committed `SubtreeJournal` even when the
+container has become unsafe, then report the unsafe path.
+
+Cleanup deletes the backups first. A rollback that is interrupted after that resumes
+its cleanup, also when another writer has since created the container again.
+
+Inspection reads only the recorded skills. A skill of another bundle that cannot be
+read, for example because it contains a link or an unsupported extended attribute, is
+reported as modified and does not affect the status of the inspected bundle.
+
+Documents and trees use ``Journal``. A ``Journal`` recorded for a skill container
+is recovered for the whole container.
+
+Versions through 0.3.0 replace the whole skills directory:
+
+- An operation that such a version left interrupted is recovered as it was recorded.
+  Before its commit, a link anywhere in the skills directory keeps it unresolved.
+- Such a version refuses an operation that a newer one left interrupted, with
+  `invalid_state` or `recovery_needed`, and changes nothing. Recover with the newer
+  version.
+- Two stores do not coordinate. An older version with its own store still replaces the
+  directory that a newer one writes to.
+
 ## Source-free recovery
 
 Recovery holds the same locks and checks required committed receipts before
@@ -76,7 +118,7 @@ cleanup.
 | Observed state | Action |
 | --- | --- |
 | Preparation without journal | Remove the named directory, then the preparation. |
-| Previous receipt, recognized original or backup | Clean staging, or restore the original. |
+| Previous receipt, recognized original or backup | Clean staging, or restore the original. In a container, every subtree is validated before any is moved. |
 | Intended committed receipt | Cleanup only. |
 | Unexpected content, identity, security, ancestors, receipt or backup | Retain evidence. |
 

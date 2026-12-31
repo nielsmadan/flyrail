@@ -302,7 +302,8 @@ var stateEnumNames = []string{"Ownership", "DocumentFormat", "Disposition", "Res
 var stateRecordTags = []string{
 	"Claim", "DocumentSchema", "Key", "Member", "SectionBoundaries", "Selector", "ArrayPosition",
 	"CreatedContainer", "DocumentProvenance", "OwnedSelection", "SelectionSnapshot", "Ancestor", "Node",
-	"Revision", "ResourceRef", "OwnedClaim", "Receipt", "Generation", "Index", "LoadoutIndex", "Journal", "Preparation",
+	"Revision", "ResourceRef", "OwnedClaim", "Receipt", "Generation", "Index", "LoadoutIndex", "Journal",
+	"SubtreeChange", "SubtreeJournal", "Preparation",
 }
 
 func decodedObject(value jsonx.Value) (decodedValue, error) {
@@ -418,6 +419,10 @@ func checkStateRecord(tag string, value jsonx.Value) error {
 		_, err = loadoutIndexFromState(value)
 	case "Journal":
 		_, err = journalFromState(value)
+	case "SubtreeChange":
+		_, err = subtreeChangeFromState(value)
+	case "SubtreeJournal":
+		_, err = subtreeJournalFromState(value)
 	case "Preparation":
 		_, err = preparationFromState(value)
 	}
@@ -1594,37 +1599,60 @@ func (j journal) toState() jsonx.Value {
 	)
 }
 
+type revisionField struct {
+	name     string
+	revision *revision
+}
+
+func revisionsFromState(fields []jsonx.Member, targets ...revisionField) error {
+	for _, target := range targets {
+		value, err := classified(stateField(fields, target.name), newTypeError("expected Revision values"), revisionFromState)
+		if err != nil {
+			return err
+		}
+		*target.revision = value
+	}
+	return nil
+}
+
+func journalReceiptsFromState(fields []jsonx.Member) (resource ResourceRef, previous *receipt, next receipt, err error) {
+	wrong := newTypeError("journal requires resource and receipt")
+	if resource, err = classified(stateField(fields, "resource"), wrong, resourceRefFromState); err != nil {
+		return ResourceRef{}, nil, receipt{}, err
+	}
+	previous, err = optional(stateField(fields, "previous"), func(item jsonx.Value) (receipt, error) {
+		return classified(item, newTypeError("journal previous receipt is invalid"), receiptFromState)
+	})
+	if err != nil {
+		return ResourceRef{}, nil, receipt{}, err
+	}
+	if next, err = classified(stateField(fields, "receipt"), wrong, receiptFromState); err != nil {
+		return ResourceRef{}, nil, receipt{}, err
+	}
+	return resource, previous, next, nil
+}
+
+func ancestorsFromState(value jsonx.Value) ([]ancestor, error) {
+	return sequence(value, func(item jsonx.Value) (ancestor, error) {
+		return classified(item, newTypeError("expected Ancestor values"), ancestorFromState)
+	})
+}
+
 func journalFromState(value jsonx.Value) (journal, error) {
 	fields, err := recordFields(value, "Journal", "resource", "previous", "receipt", "before", "staged", "published", "backup", "ancestors", "schema_version")
 	if err != nil {
 		return journal{}, err
 	}
-	wrong := newTypeError("journal requires resource and receipt")
 	var result journal
-	if result.resource, err = classified(stateField(fields, "resource"), wrong, resourceRefFromState); err != nil {
+	if result.resource, result.previous, result.receipt, err = journalReceiptsFromState(fields); err != nil {
 		return journal{}, err
 	}
-	result.previous, err = optional(stateField(fields, "previous"), func(item jsonx.Value) (receipt, error) {
-		return classified(item, newTypeError("journal previous receipt is invalid"), receiptFromState)
-	})
+	err = revisionsFromState(fields, revisionField{"before", &result.before}, revisionField{"staged", &result.staged},
+		revisionField{"published", &result.published}, revisionField{"backup", &result.backup})
 	if err != nil {
 		return journal{}, err
 	}
-	if result.receipt, err = classified(stateField(fields, "receipt"), wrong, receiptFromState); err != nil {
-		return journal{}, err
-	}
-	for _, target := range []struct {
-		name     string
-		revision *revision
-	}{{"before", &result.before}, {"staged", &result.staged}, {"published", &result.published}, {"backup", &result.backup}} {
-		if *target.revision, err = classified(stateField(fields, target.name), newTypeError("expected Revision values"), revisionFromState); err != nil {
-			return journal{}, err
-		}
-	}
-	result.ancestors, err = sequence(stateField(fields, "ancestors"), func(item jsonx.Value) (ancestor, error) {
-		return classified(item, newTypeError("expected Ancestor values"), ancestorFromState)
-	})
-	if err != nil {
+	if result.ancestors, err = ancestorsFromState(stateField(fields, "ancestors")); err != nil {
 		return journal{}, err
 	}
 	version, err := schemaVersionOf(stateField(fields, "schema_version"), newValueError("journal schema must be 2"))
@@ -1632,6 +1660,82 @@ func journalFromState(value jsonx.Value) (journal, error) {
 		return journal{}, err
 	}
 	return newJournal(result, version)
+}
+
+func (c subtreeChange) toState() jsonx.Value {
+	return stateRecordObject("SubtreeChange",
+		member("backup", c.backup.toState()),
+		member("before", c.before.toState()),
+		member("path", jsonx.String(c.path)),
+		member("published", c.published.toState()),
+		member("staged", c.staged.toState()),
+	)
+}
+
+func subtreeChangeFromState(value jsonx.Value) (subtreeChange, error) {
+	fields, err := recordFields(value, "SubtreeChange", "path", "before", "staged", "published", "backup")
+	if err != nil {
+		return subtreeChange{}, err
+	}
+	var result subtreeChange
+	if result.path, err = textLike(stateField(fields, "path"), newTypeError("subtree change must be a string")); err != nil {
+		return subtreeChange{}, err
+	}
+	err = revisionsFromState(fields, revisionField{"before", &result.before}, revisionField{"staged", &result.staged},
+		revisionField{"published", &result.published}, revisionField{"backup", &result.backup})
+	if err != nil {
+		return subtreeChange{}, err
+	}
+	return newSubtreeChange(result)
+}
+
+func (j subtreeJournal) toState() jsonx.Value {
+	return stateRecordObject("SubtreeJournal",
+		member("ancestors", listState(j.ancestors, ancestor.toState)),
+		member("changes", listState(j.changes, subtreeChange.toState)),
+		member("created", listState(j.created, node.toState)),
+		member("previous", optionalState(j.previous)),
+		member("pruned", listState(j.pruned, node.toState)),
+		member("receipt", j.receipt.toState()),
+		member("resource", j.resource.toState()),
+		member("schema_version", jsonx.Int(subtreeJournalSchemaVersion)),
+	)
+}
+
+func subtreeJournalFromState(value jsonx.Value) (subtreeJournal, error) {
+	fields, err := recordFields(value, "SubtreeJournal", "resource", "previous", "receipt", "changes", "created", "pruned", "ancestors", "schema_version")
+	if err != nil {
+		return subtreeJournal{}, err
+	}
+	var result subtreeJournal
+	if result.resource, result.previous, result.receipt, err = journalReceiptsFromState(fields); err != nil {
+		return subtreeJournal{}, err
+	}
+	version, err := schemaVersionOf(stateField(fields, "schema_version"), newValueError("subtree journal schema must be 1"))
+	if err != nil {
+		return subtreeJournal{}, err
+	}
+	result.changes, err = sequence(stateField(fields, "changes"), func(item jsonx.Value) (subtreeChange, error) {
+		return classified(item, newTypeError("expected SubtreeChange values"), subtreeChangeFromState)
+	})
+	if err != nil {
+		return subtreeJournal{}, err
+	}
+	if result.ancestors, err = ancestorsFromState(stateField(fields, "ancestors")); err != nil {
+		return subtreeJournal{}, err
+	}
+	for _, target := range []struct {
+		name  string
+		nodes *[]node
+	}{{"created", &result.created}, {"pruned", &result.pruned}} {
+		*target.nodes, err = sequence(stateField(fields, target.name), func(item jsonx.Value) (node, error) {
+			return classified(item, newTypeError("expected Node values"), nodeFromState)
+		})
+		if err != nil {
+			return subtreeJournal{}, err
+		}
+	}
+	return newSubtreeJournal(result, version)
 }
 
 func (p preparation) toState() jsonx.Value {

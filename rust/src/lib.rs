@@ -117,13 +117,13 @@ pub use resource_models::{
     Ancestor, Count, Generation, Index, LoadoutActivationPhase, LoadoutIndex, Node, OwnedClaim,
     Preparation, Receipt, ResourceKind, ResourceRef, Revision,
 };
-pub use resource_transaction::Journal;
 #[cfg(feature = "interop-test-seams")]
 #[doc(hidden)]
 pub use resource_transaction::{
     InteropResourceLockGuard, interop_resource_lock, set_interop_test_barrier,
     set_interop_test_cas_fault, set_interop_test_fault,
 };
+pub use resource_transaction::{Journal, SubtreeChange, SubtreeJournal};
 #[doc(hidden)]
 pub use security::security as security_capture;
 pub use stores::{DirectoryStore, MemoryStore, StateStore, StoreError, StoreLock};

@@ -64,7 +64,7 @@ from flyrail import _lifecycle as lifecycle
 from flyrail._codec import decode, encode
 from flyrail._observation import ObservationFailure
 from flyrail._resource_models import Index, LoadoutIndex, Preparation, Receipt
-from flyrail._resource_transaction import Journal, prepare, publish
+from flyrail._resource_transaction import AnyJournal, Journal, prepare, publish
 from flyrail._state import destination_key, index_key, read_index, read_record, resource_key
 from flyrail.authority import transaction_path
 
@@ -939,7 +939,7 @@ def test_first_install_carries_a_published_claim_with_no_completed_generation(
     first = _plan(home, store, _bundle("A"))
     common = _asset(first, "common")
 
-    def stop_after_the_first_claim(store: StateStore, plan: ResourcePlan) -> Journal:
+    def stop_after_the_first_claim(store: StateStore, plan: ResourcePlan) -> AnyJournal:
         if plan.resource.destination != common:
             raise OSError("interrupted after the first receipt")
         return prepare(store, plan)

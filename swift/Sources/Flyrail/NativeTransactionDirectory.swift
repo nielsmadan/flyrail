@@ -131,6 +131,35 @@ package enum NativeTransactionDirectory {
         return try entries(descriptor, path: destination, depth: 0)
     }
 
+    package static func entries(inside root: ResourcePath, subtrees: [String]) throws -> [ResourcePath] {
+        let directories = Set(subtrees.flatMap { ancestors($0).dropLast() }).sorted(by: utf8Less)
+        var found: [ResourcePath] = []
+        for directory in try [root] + directories.map({ try appendPath(root, $0) }) {
+            guard let parent = try NativeFilesystem.parent(directory), let metadata = try NativeFilesystem.metadata(
+                parent.descriptor.raw, name: parent.name, path: directory,
+            )
+            else { continue }
+            try NativeAuthority.safe(metadata, path: directory)
+            guard metadata.st_mode & S_IFMT == S_IFDIR else {
+                throw nativeFailure(.unsafePath, "skill container path must be a directory", directory)
+            }
+            let descriptor = try NativeFilesystem.open(
+                parent.descriptor.raw, name: parent.name, directory: true, path: directory,
+            )
+            found += try NativeFilesystem.names(descriptor, path: directory, limit: .max)
+                .filter { isTransactionName(String(decoding: $0, as: UTF8.self)) }
+                .map { try NativeFilesystem.child(directory, $0) }
+        }
+        for subtree in try subtrees.map({ try appendPath(root, $0) }) {
+            guard let metadata = try NativeFilesystem.metadata(subtree) else { continue }
+            try NativeAuthority.safe(metadata, path: subtree)
+            if metadata.st_mode & S_IFMT == S_IFDIR {
+                found += try entries(inside: subtree)
+            }
+        }
+        return found
+    }
+
     private static func entries(
         _ descriptor: NativeDescriptor, path: ResourcePath, depth: Int,
     ) throws -> [ResourcePath] {

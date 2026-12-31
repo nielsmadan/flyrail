@@ -14,6 +14,7 @@ class CustomBuildHook(BuildHookInterface[SdistBuilderConfig]):
         for name in (
             "bundles.json",
             "configurations.json",
+            "containers.json",
             "edits.json",
             "translations.json",
             "hooks.json",

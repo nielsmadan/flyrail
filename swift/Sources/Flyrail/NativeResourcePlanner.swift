@@ -65,14 +65,7 @@ package enum NativeResourcePlanner {
     }
 
     package static func selected(_ revision: Revision, claim: Claim) throws -> Revision {
-        guard case let .subtree(selector) = claim.selector else { return revision }
-        let prefix = selector + "/"
-        return try Revision(nodes: revision.nodes.filter {
-            exactTextEqual($0.path, selector) || $0.path.utf8.starts(with: prefix.utf8)
-        }
-        .map {
-            try rebase($0, path: exactTextEqual($0.path, selector) ? "" : String($0.path.dropFirst(prefix.count)))
-        })
+        try claim.subtree.map(revision.subtree) ?? revision
     }
 
     package static func replaceSelection(_ revision: Revision, claim: Claim, content: Revision) throws -> Revision {
@@ -206,7 +199,7 @@ package enum NativeResourcePlanner {
         }
         var created = previous?.createdDirectories ?? []
         if resource.kind == .skillContainer, error == nil, !preservesReceipt {
-            (after, created) = try containerProvenance(before, after: after, previous: previous, claims: result)
+            (after, created) = try containerProvenance(state, after: after, claims: result)
         }
         let receipt = try error == nil && !preservesReceipt ? Receipt(
             resource: resource, transactionID: transactionID,
@@ -220,9 +213,11 @@ package enum NativeResourcePlanner {
         return try ResourcePlan(
             resource: resource, before: before, after: error == nil ? after : before,
             previous: previous, receipt: planned,
-            ancestors: ResourceTransaction.planAncestors(destination: resource.destination, directory: directory),
+            ancestors: ResourceTransaction.planAncestors(
+                resource, selectors: state.selectors, before: before, directory: directory,
+            ),
             transactionDirectory: directory, recoveryPaths: state.recoveryPaths,
-            requireExisting: required, error: error,
+            requireExisting: required, error: error, selectors: state.selectors,
         )
     }
 
@@ -378,29 +373,26 @@ package enum NativeResourcePlanner {
     }
 
     package static func containerProvenance(
-        _ before: Revision, after: Revision, previous: Receipt?, claims: [OwnedClaim],
+        _ state: ResourceState, after: Revision, claims: [OwnedClaim],
     ) throws -> (Revision, [Node]) {
-        let existing = Dictionary(uniqueKeysWithValues: before.nodes.map { (Data($0.path.utf8), $0) })
-        var created = Dictionary(uniqueKeysWithValues: (previous?.createdDirectories ?? [])
-            .filter { existing[Data($0.path.utf8)] == $0 }.map { (Data($0.path.utf8), $0) })
-        let selectors = claims.compactMap { owned -> String? in
-            guard case let .subtree(path) = owned.claim.selector else { return nil }
-            return path
-        }
+        let existing = Dictionary(uniqueKeysWithValues: state.revision.nodes.map { (Data($0.path.utf8), $0) })
+        var created = Dictionary(uniqueKeysWithValues: (state.receipt?.createdDirectories ?? []).filter {
+            existing[Data($0.path.utf8)] == $0 || (!existing.isEmpty && !leadsTo($0.path, state.selectors))
+        }.map { (Data($0.path.utf8), $0) })
+        let selectors = claims.compactMap(\.claim.subtree)
         var nodes = Dictionary(uniqueKeysWithValues: after.nodes.map { (Data($0.path.utf8), $0) })
-        func needed(_ path: String) -> Bool {
-            selectors.contains { path.isEmpty || $0.utf8.starts(with: (path + "/").utf8) }
-        }
-        for node in after.nodes where node.data == nil && existing[Data(node.path.utf8)] == nil && needed(node.path) {
+        for node in after.nodes where node.data == nil && existing[Data(node.path.utf8)] == nil && leadsTo(
+            node.path,
+            selectors,
+        ) {
             created[Data(node.path.utf8)] = node
         }
         var retained: [Node] = []
         for marker in created.values.sorted(by: { utf8Less($1.path, $0.path) }) {
-            if needed(marker.path) {
+            if leadsTo(marker.path, selectors) {
                 retained.append(marker)
-            } else if !nodes.values.contains(where: {
-                !exactTextEqual($0.path, marker.path) &&
-                    (marker.path.isEmpty || $0.path.utf8.starts(with: (marker.path + "/").utf8))
+            } else if !state.occupied.contains(marker.path), !nodes.values.contains(where: {
+                !exactTextEqual($0.path, marker.path) && (marker.path.isEmpty || isBelow($0.path, marker.path))
             }) {
                 nodes.removeValue(forKey: Data(marker.path.utf8))
             }

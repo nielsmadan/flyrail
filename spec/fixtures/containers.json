@@ -1,0 +1,2913 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "name": "update-two-subtrees",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": true
+    },
+    {
+      "name": "create-container",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"path\":\"namespace/probe\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"previous\":null,\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": true
+    },
+    {
+      "name": "prune-container",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"probe\",\"published\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": true
+    },
+    {
+      "name": "tree-resource",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"tree\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"tree\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"tree\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "unordered-changes",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "overlapping-changes",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha/nested\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "case-overlapping-changes",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"BETA\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "unsafe-change-path",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"../beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "changed-backup-content",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "directory-inside-change",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"path\":\"namespace/probe\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace/probe\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"previous\":null,\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "unordered-directories",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"path\":\"namespace/probe\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"previous\":null,\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "file-as-directory",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"path\":\"namespace/probe\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"\"},\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"previous\":null,\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "created-and-pruned",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[]},\"type\":\"Revision\"},\"path\":\"namespace/probe\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"previous\":null,\"pruned\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":40,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":41,\"mode\":493,\"path\":\"namespace\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "unknown-schema",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"pruned\":[],\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    },
+    {
+      "name": "missing-field",
+      "utf8": "{\"fields\":{\"ancestors\":[{\"fields\":{\"device\":1,\"gid\":20,\"inode\":2,\"mode\":493,\"path\":{\"path\":\"/\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":3,\"mode\":493,\"path\":{\"path\":\"/fixture\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"},{\"fields\":{\"device\":1,\"gid\":20,\"inode\":4,\"mode\":493,\"path\":{\"path\":\"/fixture/skills\"},\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Ancestor\"}],\"changes\":[{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":10,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6f6c64\"},\"device\":1,\"gid\":20,\"inode\":11,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"alpha\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":20,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"6e6577\"},\"device\":1,\"gid\":20,\"inode\":21,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"},{\"fields\":{\"backup\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"before\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"path\":\"beta\",\"published\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"},\"staged\":{\"fields\":{\"nodes\":[{\"fields\":{\"data\":null,\"device\":1,\"gid\":20,\"inode\":30,\"mode\":493,\"path\":\"\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"},{\"fields\":{\"data\":{\"bytes\":\"73616d65\"},\"device\":1,\"gid\":20,\"inode\":31,\"mode\":420,\"path\":\"SKILL.md\",\"security\":{\"bytes\":\"\"},\"uid\":501},\"type\":\"Node\"}]},\"type\":\"Revision\"}},\"type\":\"SubtreeChange\"}],\"created\":[],\"previous\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"11111111111111111111111111111111\"},\"type\":\"Receipt\"},\"receipt\":{\"fields\":{\"claims\":[],\"created_directories\":[],\"provenance\":{\"fields\":{\"containers\":[],\"empty_document\":null,\"schema_empty_document\":null,\"schema_fields\":[],\"trailing_separators\":[]},\"type\":\"DocumentProvenance\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":2,\"transaction_id\":\"22222222222222222222222222222222\"},\"type\":\"Receipt\"},\"resource\":{\"fields\":{\"destination\":{\"path\":\"/fixture/skills\"},\"kind\":{\"enum\":\"ResourceKind\",\"value\":\"skill-container\"},\"schema_version\":2},\"type\":\"ResourceRef\"},\"schema_version\":1},\"type\":\"SubtreeJournal\"}\n",
+      "valid": false
+    }
+  ],
+  "lifecycles": [
+    {
+      "name": "unrelated-entries-stay",
+      "tree": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "kept": [
+        "other",
+        "other/SKILL.md",
+        "other/link",
+        "dangling"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "applied",
+          "tree": {
+            "other/SKILL.md": "other",
+            "other/link": {
+              "link": "missing"
+            },
+            "dangling": {
+              "link": "missing"
+            },
+            "probe/SKILL.md": "one"
+          }
+        },
+        {
+          "install": {
+            "bundle": "team",
+            "version": "2",
+            "skills": {
+              "probe": "two"
+            }
+          },
+          "status": "applied",
+          "tree": {
+            "other/SKILL.md": "other",
+            "other/link": {
+              "link": "missing"
+            },
+            "dangling": {
+              "link": "missing"
+            },
+            "probe/SKILL.md": "two"
+          }
+        },
+        {
+          "install": {
+            "bundle": "team",
+            "version": "2",
+            "skills": {
+              "probe": "two"
+            }
+          },
+          "status": "unchanged"
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "applied",
+          "tree": {
+            "other/SKILL.md": "other",
+            "other/link": {
+              "link": "missing"
+            },
+            "dangling": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "several-skills-keep-the-neighbor",
+      "tree": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "kept": [
+        "other",
+        "other/SKILL.md",
+        "dangling"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "alpha": "a1",
+              "beta": "b1",
+              "nested/gamma": "c1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "team",
+            "version": "2",
+            "skills": {
+              "alpha": "a2",
+              "beta": "b1"
+            }
+          },
+          "status": "applied",
+          "tree": {
+            "other/SKILL.md": "other",
+            "other/link": {
+              "link": "missing"
+            },
+            "dangling": {
+              "link": "missing"
+            },
+            "alpha/SKILL.md": "a2",
+            "beta/SKILL.md": "b1"
+          }
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "applied",
+          "tree": {
+            "other/SKILL.md": "other",
+            "other/link": {
+              "link": "missing"
+            },
+            "dangling": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selected-link",
+      "tree": {
+        "probe": {
+          "link": "missing"
+        }
+      },
+      "kept": [
+        "probe"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "probe": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selected-link-to-directory",
+      "tree": {
+        "other/SKILL.md": "other",
+        "probe": {
+          "link": "other"
+        }
+      },
+      "kept": [
+        "probe",
+        "other",
+        "other/SKILL.md"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "other/SKILL.md": "other",
+            "probe": {
+              "link": "other"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "link-inside-selected-skill",
+      "tree": {
+        "probe/link": {
+          "link": "missing"
+        }
+      },
+      "kept": [
+        "probe",
+        "probe/link"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "probe/link": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "link-above-selected-skill",
+      "tree": {
+        "elsewhere/SKILL.md": "other",
+        "namespace": {
+          "link": "elsewhere"
+        }
+      },
+      "kept": [
+        "namespace",
+        "elsewhere",
+        "elsewhere/SKILL.md"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "namespace/probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "elsewhere/SKILL.md": "other",
+            "namespace": {
+              "link": "elsewhere"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "other-spelling",
+      "tree": {
+        "Probe/SKILL.md": "other"
+      },
+      "kept": [
+        "Probe",
+        "Probe/SKILL.md"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "Probe/SKILL.md": "other"
+          }
+        }
+      ]
+    },
+    {
+      "name": "link-added-to-owned-skill",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "write": {
+            "probe/link": {
+              "link": "missing"
+            }
+          }
+        },
+        {
+          "install": {
+            "bundle": "team",
+            "version": "2",
+            "skills": {
+              "probe": "two"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path"
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {
+            "probe/SKILL.md": "one",
+            "probe/link": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "another-owners-damaged-skill",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "first",
+            "version": "1",
+            "skills": {
+              "alpha": "a1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "1",
+            "skills": {
+              "beta": "b1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "write": {
+            "alpha/link": {
+              "link": "missing"
+            }
+          }
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "2",
+            "skills": {
+              "beta": "b2"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "inspect": "second",
+          "current": true
+        },
+        {
+          "inspect": "first",
+          "current": false
+        },
+        {
+          "remove": {
+            "bundle": "second"
+          },
+          "status": "applied",
+          "tree": {
+            "alpha/SKILL.md": "a1",
+            "alpha/link": {
+              "link": "missing"
+            }
+          }
+        },
+        {
+          "remove": {
+            "bundle": "first"
+          },
+          "status": "failed",
+          "code": "unsafe_path"
+        }
+      ]
+    },
+    {
+      "name": "created-directories-are-pruned",
+      "tree": {},
+      "kept": [],
+      "identity": [],
+      "steps": [
+        {
+          "install": {
+            "bundle": "first",
+            "version": "1",
+            "skills": {
+              "namespace/alpha": "a1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "1",
+            "skills": {
+              "namespace/beta": "b1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "remove": {
+            "bundle": "first"
+          },
+          "status": "applied",
+          "tree": {
+            "namespace/beta/SKILL.md": "b1"
+          }
+        },
+        {
+          "remove": {
+            "bundle": "second"
+          },
+          "status": "applied",
+          "tree": {}
+        }
+      ]
+    },
+    {
+      "name": "created-directory-keeps-a-foreign-link",
+      "tree": {},
+      "kept": [],
+      "identity": [],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "namespace/probe": "one"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "write": {
+            "namespace/link": {
+              "link": "missing"
+            }
+          }
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "applied",
+          "tree": {
+            "namespace/link": {
+              "link": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "existing-directory-is-not-pruned",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "applied",
+          "tree": {
+            ".": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "transaction-beside-the-skill",
+      "tree": {
+        ".flyrail-other.txn": null
+      },
+      "kept": [
+        ".flyrail-other.txn"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "conflict",
+          "tree": {
+            ".flyrail-other.txn": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "transaction-in-a-namespace",
+      "tree": {
+        "space/.flyrail-other.txn": null
+      },
+      "kept": [
+        "space/.flyrail-other.txn"
+      ],
+      "identity": [
+        ".",
+        "space"
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "space/probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "conflict",
+          "tree": {
+            "space/.flyrail-other.txn": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "transaction-inside-the-skill",
+      "tree": {
+        "probe/.flyrail-other.txn": null
+      },
+      "kept": [
+        "probe/.flyrail-other.txn"
+      ],
+      "identity": [
+        ".",
+        "probe"
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "failed",
+          "code": "conflict",
+          "tree": {
+            "probe/.flyrail-other.txn": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "unreadable-neighbor",
+      "tree": {
+        "other/SKILL.md": "other"
+      },
+      "unreadable": [
+        "other/SKILL.md"
+      ],
+      "kept": [
+        "other",
+        "other/SKILL.md"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "team",
+            "version": "2",
+            "skills": {
+              "probe": "two"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "inspect": "team",
+          "current": true
+        },
+        {
+          "remove": {
+            "bundle": "team"
+          },
+          "status": "applied"
+        }
+      ]
+    },
+    {
+      "name": "another-owners-unreadable-skill",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "first",
+            "version": "1",
+            "skills": {
+              "alpha": "a1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "1",
+            "skills": {
+              "beta": "b1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "write": {},
+          "unreadable": [
+            "alpha/SKILL.md"
+          ]
+        },
+        {
+          "inspect": "second",
+          "current": true
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "2",
+            "skills": {
+              "beta": "b2"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "remove": {
+            "bundle": "second"
+          },
+          "status": "applied"
+        }
+      ]
+    },
+    {
+      "name": "another-owners-nonportable-file",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "first",
+            "version": "1",
+            "skills": {
+              "alpha": "a1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "1",
+            "skills": {
+              "beta": "b1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "write": {
+            "alpha/Café.md": "text"
+          }
+        },
+        {
+          "inspect": "second",
+          "current": true
+        },
+        {
+          "inspect": "first",
+          "current": false
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "2",
+            "skills": {
+              "beta": "b2"
+            }
+          },
+          "status": "applied"
+        }
+      ]
+    },
+    {
+      "name": "owners-spell-a-missing-namespace-differently",
+      "tree": {
+        ".": null
+      },
+      "kept": [],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "first",
+            "version": "1",
+            "skills": {
+              "Space/alpha": "a1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "install": {
+            "bundle": "third",
+            "version": "1",
+            "skills": {
+              "gamma": "c1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "delete": [
+            "Space"
+          ]
+        },
+        {
+          "install": {
+            "bundle": "second",
+            "version": "1",
+            "skills": {
+              "space/beta": "b1"
+            }
+          },
+          "status": "applied"
+        },
+        {
+          "delete": [
+            "space"
+          ]
+        },
+        {
+          "inspect": "third",
+          "current": true
+        },
+        {
+          "inspect": "second",
+          "current": false
+        }
+      ]
+    },
+    {
+      "name": "two-spellings-of-a-namespace",
+      "tree": {},
+      "kept": [],
+      "identity": [],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "Space/alpha": "a1",
+              "space/beta": "b1"
+            }
+          },
+          "status": "failed",
+          "code": "unsafe_path",
+          "tree": {}
+        }
+      ]
+    },
+    {
+      "name": "transaction-inside-a-neighbor",
+      "tree": {
+        "other/.flyrail-other.txn": null
+      },
+      "kept": [
+        "other",
+        "other/.flyrail-other.txn"
+      ],
+      "identity": [
+        "."
+      ],
+      "steps": [
+        {
+          "install": {
+            "bundle": "team",
+            "version": "1",
+            "skills": {
+              "probe": "one"
+            }
+          },
+          "status": "applied"
+        }
+      ]
+    }
+  ],
+  "recoveries": [
+    {
+      "name": "prepared",
+      "neighbors": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "prepared"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          },
+          "alpha/SKILL.md": "a1",
+          "beta/SKILL.md": "b1"
+        }
+      }
+    },
+    {
+      "name": "first-backup-moved",
+      "neighbors": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "moved"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          },
+          "alpha/SKILL.md": "a1",
+          "beta/SKILL.md": "b1"
+        }
+      }
+    },
+    {
+      "name": "between-two-publications",
+      "neighbors": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          },
+          "alpha/SKILL.md": "a1",
+          "beta/SKILL.md": "b1"
+        }
+      }
+    },
+    {
+      "name": "published-before-receipt",
+      "neighbors": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          },
+          "alpha/SKILL.md": "a1",
+          "beta/SKILL.md": "b1"
+        }
+      }
+    },
+    {
+      "name": "receipt-committed",
+      "neighbors": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          },
+          "alpha/SKILL.md": "a2"
+        }
+      }
+    },
+    {
+      "name": "committed-foreign-edit",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "alpha/SKILL.md": "edited"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "alpha/SKILL.md": "edited"
+        }
+      }
+    },
+    {
+      "name": "unchanged-content",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a1",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "alpha/SKILL.md": "a1"
+        }
+      }
+    },
+    {
+      "name": "foreign-edit-between-publications",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "alpha/SKILL.md": "edited"
+      },
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "edited",
+          "beta/SKILL.md": "b1"
+        }
+      }
+    },
+    {
+      "name": "foreign-edit-of-the-unpublished-skill",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "beta/SKILL.md": "edited"
+      },
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "a2",
+          "beta/SKILL.md": "edited"
+        }
+      }
+    },
+    {
+      "name": "neighbor-added-during-publication",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        },
+        {
+          "path": "beta",
+          "before": "b1",
+          "after": "b2",
+          "state": "moved"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "other/SKILL.md": "other",
+        "other/link": {
+          "link": "missing"
+        },
+        "dangling": {
+          "link": "missing"
+        }
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "alpha/SKILL.md": "a1",
+          "beta/SKILL.md": "b1",
+          "other/SKILL.md": "other",
+          "other/link": {
+            "link": "missing"
+          },
+          "dangling": {
+            "link": "missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "created-directories-withdrawn",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "published"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "created-directory-keeps-a-foreign-child",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "published"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "namespace/foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "namespace/foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "created-directory-keeps-a-foreign-link",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign": {
+          "link": "missing"
+        }
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "foreign": {
+            "link": "missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "directory-appears-before-its-publication",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "staged"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "created-directory-replaced",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": null
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "concurrent_change",
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "container-replaced",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "moved"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": null
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "concurrent_change",
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "pruned-directory-removed",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        ""
+      ],
+      "changes": [
+        {
+          "path": "probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "pruned-directory-keeps-a-foreign-child",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        ""
+      ],
+      "changes": [
+        {
+          "path": "probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "created-directory-replaced-by-a-link",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": {
+          "link": "elsewhere"
+        }
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "concurrent_change",
+        "tree": {
+          ".": {
+            "link": "elsewhere"
+          }
+        }
+      }
+    },
+    {
+      "name": "container-replaced-by-a-link",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "moved"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": {
+          "link": "elsewhere"
+        }
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "unsafe_path",
+        "tree": {
+          ".": {
+            "link": "elsewhere"
+          }
+        }
+      }
+    },
+    {
+      "name": "committed-container-replaced-by-a-link",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "": {
+          "link": "elsewhere"
+        }
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": {
+            "link": "elsewhere"
+          }
+        }
+      }
+    },
+    {
+      "name": "committed-container-replaced-by-a-file",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "": "foreign"
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": "foreign"
+        }
+      }
+    },
+    {
+      "name": "pruned-directory-replaced-by-a-link",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "namespace": {
+          "link": "../elsewhere"
+        }
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "namespace": {
+            "link": "../elsewhere"
+          }
+        }
+      }
+    },
+    {
+      "name": "pruned-directory-replaced-by-a-file",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "namespace": "foreign"
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "namespace": "foreign"
+        }
+      }
+    },
+    {
+      "name": "between-two-created-directories",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "staged"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "pruned-child-already-removed",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [
+        "namespace"
+      ],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "pruned-directories-already-removed",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "pruned-directory-replaced",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        ""
+      ],
+      "changes": [
+        {
+          "path": "probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "": null
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "pruned-directory-kept-before-the-receipt",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        ""
+      ],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": null,
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "committed-container-moved-and-linked-back",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {
+        "": {
+          "link": "origin/replaced-0"
+        }
+      },
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": {
+            "link": "origin/replaced-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "rollback-cleanup-interrupted",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": "started",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "withdrawn-directory-appears-again",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": "started",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "staged-directory-cleaned-beside-a-foreign-directory",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "cleaned"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "withdrawn-directory-appears-as-a-link",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "cleaned"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": {
+          "link": "elsewhere"
+        }
+      },
+      "removed": [],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": {
+            "link": "elsewhere"
+          }
+        }
+      }
+    },
+    {
+      "name": "withdrawn-directory-appears-again-before-cleanup",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {
+        "foreign/SKILL.md": "foreign"
+      },
+      "expected": {
+        "status": "incomplete",
+        "code": "concurrent_change",
+        "tree": {
+          "foreign/SKILL.md": "foreign"
+        }
+      }
+    },
+    {
+      "name": "transaction-directory-lost",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "lost"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "a2"
+        }
+      }
+    },
+    {
+      "name": "unknown-staged-entry",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {
+        "staging/subtree-1/SKILL.md": "unknown"
+      },
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "a2"
+        }
+      }
+    },
+    {
+      "name": "unknown-staged-entry-after-the-commit",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {
+        "staging/directory-0": null
+      },
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "a2"
+        }
+      }
+    },
+    {
+      "name": "directory-without-access-appears-after-the-rollback",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "cleaned"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {
+        ".": "000"
+      },
+      "touched": [],
+      "disturbance": {
+        ".": null
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "directory-without-search-permission-appears-after-the-rollback",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        },
+        {
+          "path": "namespace",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "cleaned"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [
+        ""
+      ],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {
+        ".": "600"
+      },
+      "touched": [],
+      "disturbance": {
+        ".": null
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          ".": null
+        }
+      }
+    },
+    {
+      "name": "changed-created-directory-keeps-its-published-skill",
+      "neighbors": {},
+      "created": [
+        {
+          "path": "",
+          "state": "published"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "probe",
+          "before": null,
+          "after": "new",
+          "state": "lost"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": "finished",
+      "unknown": {},
+      "modes": {
+        ".": "711"
+      },
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "concurrent_change",
+        "tree": {
+          "probe/SKILL.md": "new"
+        }
+      }
+    },
+    {
+      "name": "pruned-directory-in-a-read-only-container",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "published"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {
+        ".": "555"
+      },
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "namespace": null
+        }
+      }
+    },
+    {
+      "name": "container-becomes-a-file-during-the-rollback",
+      "neighbors": {
+        ".": null
+      },
+      "created": [
+        {
+          "path": "namespace",
+          "state": "staged"
+        }
+      ],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": null,
+          "after": "new",
+          "state": "prepared"
+        }
+      ],
+      "committed": false,
+      "replaced": {
+        "": "text"
+      },
+      "removed": [],
+      "cleaning": "started",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "unsafe_path",
+        "tree": {
+          ".": "text"
+        }
+      }
+    },
+    {
+      "name": "destination-touched-after-preparation",
+      "neighbors": {},
+      "created": [],
+      "pruned": [],
+      "changes": [
+        {
+          "path": "alpha",
+          "before": "a1",
+          "after": "a2",
+          "state": "published"
+        }
+      ],
+      "committed": false,
+      "replaced": {},
+      "removed": [],
+      "cleaning": null,
+      "unknown": {},
+      "modes": {},
+      "touched": [
+        "alpha/SKILL.md"
+      ],
+      "disturbance": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed",
+        "tree": {
+          "alpha/SKILL.md": "a2"
+        }
+      }
+    }
+  ],
+  "preparations": [
+    {
+      "name": "nothing-staged",
+      "staging": {},
+      "backup": {},
+      "expected": {
+        "status": "recovered",
+        "code": null
+      }
+    },
+    {
+      "name": "subtree-and-directories-staged",
+      "staging": {
+        "directory-0": null,
+        "directory-1": null,
+        "subtree-0/SKILL.md": "new",
+        "subtree-1/SKILL.md": "new"
+      },
+      "backup": {},
+      "expected": {
+        "status": "recovered",
+        "code": null
+      }
+    },
+    {
+      "name": "subtree-partly-staged",
+      "staging": {
+        "subtree-0": null
+      },
+      "backup": {},
+      "expected": {
+        "status": "recovered",
+        "code": null
+      }
+    },
+    {
+      "name": "unknown-entry",
+      "staging": {
+        "subtree-00": null
+      },
+      "backup": {},
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed"
+      }
+    },
+    {
+      "name": "unexpected-backup",
+      "staging": {},
+      "backup": {
+        "subtree-0/SKILL.md": "old"
+      },
+      "expected": {
+        "status": "incomplete",
+        "code": "recovery_needed"
+      }
+    }
+  ],
+  "whole_recoveries": [
+    {
+      "name": "prepared",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "prepared",
+      "committed": false,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "old"
+        }
+      }
+    },
+    {
+      "name": "backup-moved",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "moved",
+      "committed": false,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "old"
+        }
+      }
+    },
+    {
+      "name": "published-before-receipt",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "published",
+      "committed": false,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "old"
+        }
+      }
+    },
+    {
+      "name": "receipt-committed",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "published",
+      "committed": true,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "new"
+        }
+      }
+    },
+    {
+      "name": "foreign-link-before-commit",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "published",
+      "committed": false,
+      "disturbance": {
+        "link": {
+          "link": "missing"
+        }
+      },
+      "expected": {
+        "status": "incomplete",
+        "code": "unsafe_path",
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "new",
+          "link": {
+            "link": "missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "foreign-link-after-commit",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "published",
+      "committed": true,
+      "disturbance": {
+        "link": {
+          "link": "missing"
+        }
+      },
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "new",
+          "link": {
+            "link": "missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "container-created",
+      "before": {},
+      "after": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "new"
+      },
+      "state": "published",
+      "committed": false,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    },
+    {
+      "name": "container-removed",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {},
+      "state": "published",
+      "committed": false,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "other/SKILL.md": "other",
+          "probe/SKILL.md": "old"
+        }
+      }
+    },
+    {
+      "name": "container-removed-and-committed",
+      "before": {
+        "other/SKILL.md": "other",
+        "probe/SKILL.md": "old"
+      },
+      "after": {},
+      "state": "published",
+      "committed": true,
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {}
+      }
+    }
+  ]
+}

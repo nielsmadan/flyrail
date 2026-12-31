@@ -287,11 +287,24 @@ public struct ResourcePlan: Sendable, Hashable {
     public let recoveryPaths: [ResourcePath]
     public let requireExisting: Bool
     public let error: TargetError?
+    package let selectors: [String]
 
     public init(
         resource: ResourceRef, before: Revision, after: Revision, previous: Receipt?, receipt: Receipt,
         ancestors: [Ancestor], transactionDirectory: ResourcePath, recoveryPaths: [ResourcePath],
         requireExisting: Bool = false, error: TargetError? = nil,
+    ) throws {
+        try self.init(
+            resource: resource, before: before, after: after, previous: previous, receipt: receipt,
+            ancestors: ancestors, transactionDirectory: transactionDirectory, recoveryPaths: recoveryPaths,
+            requireExisting: requireExisting, error: error, selectors: [],
+        )
+    }
+
+    package init(
+        resource: ResourceRef, before: Revision, after: Revision, previous: Receipt?, receipt: Receipt,
+        ancestors: [Ancestor], transactionDirectory: ResourcePath, recoveryPaths: [ResourcePath],
+        requireExisting: Bool, error: TargetError?, selectors: [String],
     ) throws {
         guard receipt.resource == resource, previous == nil || previous?.resource == resource else {
             throw FlyrailValueError("planned receipts disagree with resource")
@@ -308,6 +321,7 @@ public struct ResourcePlan: Sendable, Hashable {
         self.recoveryPaths = recoveryPaths
         self.requireExisting = requireExisting
         self.error = error
+        self.selectors = selectors
     }
 }
 

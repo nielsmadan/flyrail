@@ -13,7 +13,7 @@ use crate::resource_models::{
     Ancestor, Count, Generation, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Node,
     OwnedClaim, Preparation, Receipt, ResourceKind, ResourceRef, Revision,
 };
-use crate::resource_transaction::Journal;
+use crate::resource_transaction::{AnyJournal, Journal, SubtreeChange, SubtreeJournal};
 use crate::values::{Scalar, Value, ValueError, semantic_record, value_from_record};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr as _;
@@ -62,11 +62,15 @@ fn decode_record<T: StateCodec>(raw: &Json, data: &[u8]) -> Result<T, ValueError
     Ok(value)
 }
 
-pub fn decode_metadata<T: StateCodec>(bytes: &[u8], tag: &str) -> Result<T, ValueError> {
+pub fn decode_metadata<T: StateCodec>(bytes: &[u8], tags: &[&str]) -> Result<T, ValueError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ValueError::new("invalid state record"))?;
     let raw = Json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
     decoded(&raw).map_err(python_type_error)?;
-    if raw.get("type").and_then(Json::as_str) != Some(tag) {
+    if !raw
+        .get("type")
+        .and_then(Json::as_str)
+        .is_some_and(|tag| tags.contains(&tag))
+    {
         if canonical(&canonical_state(&raw).map_err(python_type_error)?) != canonical(&raw) {
             return Err(ValueError::new("state record is not canonical"));
         }
@@ -278,7 +282,7 @@ enum Decoded {
     Semantic(Value),
 }
 
-const RECORD_TAGS: [&str; 22] = [
+const RECORD_TAGS: [&str; 24] = [
     "Claim",
     "DocumentSchema",
     "Key",
@@ -300,6 +304,8 @@ const RECORD_TAGS: [&str; 22] = [
     "Index",
     "LoadoutIndex",
     "Journal",
+    "SubtreeChange",
+    "SubtreeJournal",
     "Preparation",
 ];
 
@@ -478,6 +484,14 @@ fn decoded_record(tag: &str, value: &Json) -> Result<bool, ValueError> {
         }
         "Journal" => {
             Journal::from_state(value)?;
+            true
+        }
+        "SubtreeChange" => {
+            SubtreeChange::from_state(value)?;
+            true
+        }
+        "SubtreeJournal" => {
+            SubtreeJournal::from_state(value)?;
             true
         }
         "Preparation" => {
@@ -1799,6 +1813,32 @@ impl StateCodec for IndexRecord {
     }
 }
 
+fn recorded_revision(value: &Json) -> Result<Revision, ValueError> {
+    classified::<Revision>(value, ValueError::type_error("expected Revision values"))
+}
+
+fn journal_receipts(
+    fields: &[(String, Json)],
+) -> Result<(ResourceRef, Option<Receipt>, Receipt), ValueError> {
+    let wrong = || ValueError::type_error("journal requires resource and receipt");
+    Ok((
+        classified(field(fields, "resource")?, wrong())?,
+        optional(field(fields, "previous")?, |item| {
+            classified(
+                item,
+                ValueError::type_error("journal previous receipt is invalid"),
+            )
+        })?,
+        classified(field(fields, "receipt")?, wrong())?,
+    ))
+}
+
+fn journal_ancestors(fields: &[(String, Json)]) -> Result<Vec<Ancestor>, ValueError> {
+    sequence(field(fields, "ancestors")?, |item| {
+        classified(item, ValueError::type_error("expected Ancestor values"))
+    })
+}
+
 impl StateCodec for Journal {
     fn to_state(&self) -> Json {
         object(
@@ -1837,31 +1877,136 @@ impl StateCodec for Journal {
             ],
         )?;
         decode_fields(fields)?;
-        let wrong = || ValueError::type_error("journal requires resource and receipt");
-        let revision = |item: &Json| {
-            classified::<Revision>(item, ValueError::type_error("expected Revision values"))
-        };
+        let (resource, previous, receipt) = journal_receipts(fields)?;
         Self::new(
-            classified::<ResourceRef>(field(fields, "resource")?, wrong())?,
-            optional(field(fields, "previous")?, |item| {
-                classified::<Receipt>(
-                    item,
-                    ValueError::type_error("journal previous receipt is invalid"),
-                )
-            })?,
-            classified::<Receipt>(field(fields, "receipt")?, wrong())?,
-            revision(field(fields, "before")?)?,
-            revision(field(fields, "staged")?)?,
-            revision(field(fields, "published")?)?,
-            revision(field(fields, "backup")?)?,
-            sequence(field(fields, "ancestors")?, |item| {
-                classified::<Ancestor>(item, ValueError::type_error("expected Ancestor values"))
-            })?,
+            resource,
+            previous,
+            receipt,
+            recorded_revision(field(fields, "before")?)?,
+            recorded_revision(field(fields, "staged")?)?,
+            recorded_revision(field(fields, "published")?)?,
+            recorded_revision(field(fields, "backup")?)?,
+            journal_ancestors(fields)?,
             schema_version(
                 field(fields, "schema_version")?,
                 ValueError::new("journal schema must be 2"),
             )?,
         )
+    }
+}
+
+impl StateCodec for SubtreeChange {
+    fn to_state(&self) -> Json {
+        object(
+            "SubtreeChange",
+            vec![
+                ("backup", self.backup().to_state()),
+                ("before", self.before().to_state()),
+                ("path", Json::Str(self.path().to_owned())),
+                ("published", self.published().to_state()),
+                ("staged", self.staged().to_state()),
+            ],
+        )
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        let fields = record_fields(
+            value,
+            "SubtreeChange",
+            &["path", "before", "staged", "published", "backup"],
+        )?;
+        decode_fields(fields)?;
+        Self::new(
+            text_like(
+                field(fields, "path")?,
+                ValueError::type_error("subtree change must be a string"),
+            )?,
+            recorded_revision(field(fields, "before")?)?,
+            recorded_revision(field(fields, "staged")?)?,
+            recorded_revision(field(fields, "published")?)?,
+            recorded_revision(field(fields, "backup")?)?,
+        )
+    }
+}
+
+impl StateCodec for SubtreeJournal {
+    fn to_state(&self) -> Json {
+        let nodes = |items: &[Node]| Json::Array(items.iter().map(StateCodec::to_state).collect());
+        object(
+            "SubtreeJournal",
+            vec![
+                (
+                    "ancestors",
+                    Json::Array(self.ancestors().iter().map(StateCodec::to_state).collect()),
+                ),
+                (
+                    "changes",
+                    Json::Array(self.changes().iter().map(StateCodec::to_state).collect()),
+                ),
+                ("created", nodes(self.created())),
+                ("previous", optional_state(self.previous())),
+                ("pruned", nodes(self.pruned())),
+                ("receipt", self.receipt().to_state()),
+                ("resource", self.resource().to_state()),
+                ("schema_version", Json::Int(self.schema_version())),
+            ],
+        )
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        let fields = record_fields(
+            value,
+            "SubtreeJournal",
+            &[
+                "resource",
+                "previous",
+                "receipt",
+                "changes",
+                "created",
+                "pruned",
+                "ancestors",
+                "schema_version",
+            ],
+        )?;
+        decode_fields(fields)?;
+        let (resource, previous, receipt) = journal_receipts(fields)?;
+        let node =
+            |item: &Json| classified::<Node>(item, ValueError::type_error("expected Node values"));
+        Self::new(
+            resource,
+            previous,
+            receipt,
+            sequence(field(fields, "changes")?, |item| {
+                classified::<SubtreeChange>(
+                    item,
+                    ValueError::type_error("expected SubtreeChange values"),
+                )
+            })?,
+            sequence(field(fields, "created")?, node)?,
+            sequence(field(fields, "pruned")?, node)?,
+            journal_ancestors(fields)?,
+            schema_version(
+                field(fields, "schema_version")?,
+                ValueError::new("subtree journal schema must be 1"),
+            )?,
+        )
+    }
+}
+
+impl StateCodec for AnyJournal {
+    fn to_state(&self) -> Json {
+        match self {
+            Self::Whole(journal) => journal.to_state(),
+            Self::Subtrees(journal) => journal.to_state(),
+        }
+    }
+
+    fn from_state(value: &Json) -> Result<Self, ValueError> {
+        if tag(value, "type")? == Some("SubtreeJournal") {
+            SubtreeJournal::from_state(value).map(Self::Subtrees)
+        } else {
+            Journal::from_state(value).map(Self::Whole)
+        }
     }
 }
 

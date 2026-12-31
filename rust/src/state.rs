@@ -1,7 +1,8 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::authority::{
-    ResourceAuthority, physical_location, sha256_hex, transaction_entries, transaction_path,
+    ResourceAuthority, physical_location, sha256_hex, subtree_transaction_entries,
+    transaction_entries, transaction_path,
 };
 use crate::codec::{StateCodec, decode_index, decode_metadata, encode};
 use crate::observations::{ErrorCode, TargetError};
@@ -48,10 +49,18 @@ pub(crate) fn read_record<T: StateCodec>(
     key: &str,
     tag: &str,
 ) -> Result<Option<T>, TargetError> {
+    read_tagged(store, key, &[tag])
+}
+
+pub(crate) fn read_tagged<T: StateCodec>(
+    store: &dyn StateStore,
+    key: &str,
+    tags: &[&str],
+) -> Result<Option<T>, TargetError> {
     let Some(data) = store.read(key).map_err(store_failure)? else {
         return Ok(None);
     };
-    let value = decode_metadata::<T>(&data, tag).map_err(|error| {
+    let value = decode_metadata::<T>(&data, tags).map_err(|error| {
         let message = if error.message() == "metadata record has the wrong type" {
             "record has the wrong type"
         } else {
@@ -351,6 +360,7 @@ pub(crate) fn hierarchy_conflicts(
     store: &dyn StateStore,
     authority: &ResourceAuthority,
     whole_tree: bool,
+    subtrees: Option<&[String]>,
 ) -> Result<Vec<PathBuf>, TargetError> {
     let destination = authority.destination();
     let mut conflicts = Vec::new();
@@ -378,7 +388,11 @@ pub(crate) fn hierarchy_conflicts(
             }
         }
         if std::fs::metadata(destination).is_ok() {
-            conflicts.extend(transaction_entries(destination).map_err(error_detail)?);
+            let entries = subtrees.map_or_else(
+                || transaction_entries(destination),
+                |subtrees| subtree_transaction_entries(destination, subtrees),
+            );
+            conflicts.extend(entries.map_err(error_detail)?);
         }
     }
     conflicts.sort_by(|left, right| {

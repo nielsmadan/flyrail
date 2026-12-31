@@ -22,8 +22,9 @@ is a concurrent change.
 
 ## Immutable journal
 
-The journal is a closed tagged `Journal` record with schema version 2, held at
-`resource/<destination-key>/journal`. It binds the resource, previous and
+The journal of a document or tree is a closed tagged `Journal` record with schema
+version 2, held at `resource/<destination-key>/journal`. A skill container uses a
+[`SubtreeJournal`](#skill-containers) at the same key. The journal binds the resource, previous and
 intended receipts, complete original, staged, published and private-backup
 revisions, and ancestor snapshots. Ancestor evidence includes the destination's
 ancestors, the transaction directory with its staging and backup subdirectories,
@@ -44,6 +45,96 @@ ID, and is not journaled.
 Revision equality includes every owned and foreign byte, node identity, mode,
 owner/group and supported security evidence. Equal-byte adoption and label-only
 changes still journal ownership transitions; they do not need a content move.
+
+## Skill containers
+
+Skills share their container with content that Flyrail does not own, so a
+container transaction covers only the bundle's **selected subtrees**: those it
+owns in the receipt and those the operation installs. When one selected path
+contains another, the outer one counts. Everything else in the container is
+unrelated, including another bundle's skills. A transaction never opens, follows,
+copies or moves an unrelated entry. It lists the names in the container and in
+the directories leading to a selected subtree for three purposes:
+
+- to refuse an entry that spells a selected path differently under portable
+  folding, with `unsafe_path`;
+- to find `.flyrail-*.txn` fences beside a selected subtree;
+- to see whether a directory that Flyrail created has other content.
+
+The container's planned revision holds its root, the directories leading to each
+selected subtree and the complete subtrees. A link or special file at a selected
+path, inside it or in a directory leading to it is `unsafe_path`. So are two selected
+paths that spell a common directory differently.
+
+Inspection reads the container's recorded skills. It leaves out a skill of another
+owner that it cannot read, whatever the reason, and reports its claim as modified. Only
+a concurrent change or a cancelled call ends the inspection.
+
+`SubtreeJournal` has integer schema version `1` and these fields besides
+`resource`, `previous`, `receipt` and `ancestors`:
+
+- `changes` holds one `SubtreeChange` per selected subtree, ordered by `path` and
+  disjoint under portable folding. Its `before`, `staged`, `published` and `backup`
+  revisions are rooted at the subtree and follow the rules of a `Journal`.
+- `created` holds the `Node` of each missing directory leading to a selected
+  subtree that the transaction creates, ordered by `path`, so parents come first.
+  The root's path is empty.
+- `pruned` holds the `Node` of each directory the transaction may remove because
+  Flyrail created it and no claim needs it any more, in the same order.
+
+Directory nodes lie outside every changed subtree, and no path is both created
+and pruned. Existing directories leading to a selected subtree, the container
+included, are ancestor evidence. The staging and backup directories hold
+`subtree-<n>` for the change at zero-based index `n`; staging also holds
+`directory-<n>` for the created directory at that index. Any other entry, also one
+whose index the journal does not have, is unknown data.
+
+Publication extends the steps [below](#publication):
+
+1. Stage every changed subtree, and every created directory empty. Record their
+   identities in the journal. The receipt's `created_directories` uses them too.
+2. After the journal is written, move the created directories into place, parents
+   first, each with an exclusive rename. Recheck the ancestors, the directories
+   created before it and the staged directory before each one.
+3. Move each changed subtree with its own backup and exclusive rename. Recheck the
+   ancestors and created directories before each one.
+4. Check every published subtree, then commit the one receipt.
+5. After the commit, clean up: delete the backups, then the empty `backup` directory,
+   then the pruned directories, children first, then the staging data. Remove a
+   pruned directory only while it matches its recorded node, with an operation that
+   fails when the directory has content. Leave one that has content, no longer matches
+   or cannot be checked or removed. If the directory, or one between it and the
+   container, is now a link or a file, leave that too, without following or reading it.
+   None of this stops the rest of the cleanup.
+
+A directory never moves together with its content, so an entry that another writer
+adds beside a skill stays in place, also when the transaction is interrupted.
+
+Readers see the skills of one bundle change one after another. The receipt
+is still the single commit: recovery restores every subtree or keeps every one.
+Rollback validates all subtrees before it moves any and restores them. It then cleans
+up in the order of step 5, with the published created directories in place of the pruned
+ones. A rollback therefore removes the `backup` directory only after it has passed its
+checks. When that directory is missing and every subtree has its `before` revision,
+recovery continues the cleanup without checking the created directories again. A subtree
+with an empty `before` needs no such check below a created directory whose path now holds
+a link, a file or a directory with another device or inode. A created directory that has
+other content stays and is no longer recorded as created. Another writer's directory at
+the path of a created directory still in staging stays as well.
+A container or created directory that was replaced before the commit is unknown
+state. After the commit, cleanup needs only the evidence for the
+container's own ancestors and the transaction directory. Recovery and removal of an
+installation therefore finish a committed `SubtreeJournal` even when the container has
+become unsafe, then report the unsafe path.
+
+Versions before `SubtreeJournal` moved the whole container and recorded a
+`Journal`. A container's `Journal` is still valid and is recovered as such, for
+the whole container. Its cleanup after the commit does not read the container either.
+Those versions refuse a `SubtreeJournal` as invalid state and
+change nothing, so finish its recovery with a version that knows the record. Receipts,
+claims and indexes have the same format in both, and no migration takes place.
+Separate stores do not coordinate: an older version using another store still
+moves the whole container.
 
 ## Transaction directory
 
@@ -178,7 +269,7 @@ directory, not a link, holding only `staging` and `backup`, with `backup`
 empty; recovery destroys the contents of `staging` without following links and
 removes the directories. It then deletes the preparation. Any other layout is
 retained with `RECOVERY_NEEDED` naming the directory, and the preparation
-stays. A journal without a matching preparation is invalid state; it is
+stays. `staging` can hold `resource`, `subtree-<n>` and `directory-<n>` entries. A journal without a matching preparation is invalid state; it is
 retained as evidence.
 
 | Observed receipt/revisions | Action |
@@ -269,6 +360,39 @@ authenticated against a hostile same-user process. The protocol handles process
 interruption and adds no fsync ordering of its own: store records are durable
 across process crashes, and durability across power loss depends on the
 platform's fsync semantics.
+
+`fixtures/containers.json` covers skill containers:
+
+- `records` holds exact `SubtreeJournal` bytes and whether a reader accepts them.
+- `lifecycles` runs installs and removals beside unrelated content. Trees map a path
+  in the container to file text, a link, or null for an empty directory; `.` is
+  the container. Entries in `kept` retain device, inode and modification time
+  throughout, those in `identity` device and inode. Entries in `unreadable` lose all
+  permissions. A `write` step adds a tree to the container, a `delete` step removes the
+  named paths with their content. An `inspect` step names a bundle and whether its
+  installation is `current`.
+- `recoveries` describes interrupted `SubtreeJournal` transactions. A change is
+  `prepared`, `moved` (backup made), `published`, `cleaned` (staged content removed) or
+  `lost` (published, and the backup is gone); a created directory is `staged` or
+  `published`. `committed` tells whether the store holds the new receipt or the previous
+  one. The test builds that layout from real files beside `neighbors`. It then
+  moves each `replaced` directory, in path order, to `origin/replaced-<index>` beside the
+  container and puts the given entry in its place, moves each `removed` directory to
+  `origin/removed-<index>`, and writes `disturbance`. It gives each directory in `modes`
+  the octal permissions for the recovery and makes it accessible again afterwards. The
+  modification time of a `touched` file is later than the transaction directory's. With
+  `cleaning` `started` the `backup` directory is gone, with `finished` the whole
+  transaction directory. `unknown` adds entries to the transaction directory. A directory `elsewhere/namespace` beside the
+  container is the target of links and must stay unchanged, as must `origin`. The
+  expected `status` is `recovered`, or `incomplete` with the error `code`; then the records
+  and the content of the transaction directory are unchanged.
+- `preparations` lists the entries of `staging` and `backup` for a transaction without a
+  journal.
+- `whole_recoveries` describes interrupted transactions with a container's `Journal`.
+  `before` and `after` are trees of the whole container, and one `state` applies to it.
+  The other fields are those of `recoveries`.
+
+Test runners write the names of staging and backup entries literally.
 
 `fixtures/configurations.json` contains production-shaped tagged preparations,
 journals and observed recovery transitions, including ownership-only adoption. Implementations

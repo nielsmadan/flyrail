@@ -118,7 +118,7 @@ func runAdmissionWorker(arguments []string) int {
 			return 3
 		}
 	}
-	if failed := admit(ctx, st, reference); failed != nil {
+	if failed := admit(ctx, st, reference, nil); failed != nil {
 		fmt.Println(failed.Code)
 	} else {
 		fmt.Println("admitted")

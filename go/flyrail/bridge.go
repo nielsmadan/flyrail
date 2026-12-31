@@ -79,6 +79,8 @@ func bridgeCanonicalStateRecord(raw []byte) ([]byte, error) {
 		return stateTranscoders["LoadoutIndex"](raw, "LoadoutIndex")
 	case "Journal":
 		return canonicalStateRecord(raw, journalFromState)
+	case "SubtreeJournal":
+		return canonicalStateRecord(raw, subtreeJournalFromState)
 	case "Preparation":
 		return canonicalStateRecord(raw, preparationFromState)
 	case "Receipt":
@@ -119,6 +121,8 @@ var stateTranscoders = map[string]func([]byte, string) ([]byte, error){
 	"Receipt":            transcodeAs(receiptFromState),
 	"ResourceRef":        transcodeAs(resourceRefFromState),
 	"Revision":           transcodeAs(revisionFromState),
+	"SubtreeChange":      transcodeAs(subtreeChangeFromState),
+	"SubtreeJournal":     transcodeAs(subtreeJournalFromState),
 }
 
 func bridgeTranscodeStateRecord(raw []byte, stateType string) ([]byte, string, error) {
@@ -184,7 +188,7 @@ func bridgeAdmit(ctx context.Context, st any, destination, kind string) error {
 	if selected == nil {
 		return newValueError("interop resource operations require a store.Store")
 	}
-	if failed := admit(ctx, selected, reference); failed != nil {
+	if failed := admit(ctx, selected, reference, nil); failed != nil {
 		return failed
 	}
 	return nil

@@ -57,6 +57,12 @@ def fixture_records() -> list[tuple[str, bytes, str]]:
     ):
         for case in cast(list[dict[str, Any]], data[kind]):
             result.append((case["name"], canonical(case["record"]), type_name))
+    containers = json.loads((FIXTURES / "containers.json").read_text(encoding="utf-8"))
+    result.extend(
+        (case["name"], case["utf8"].encode(), "SubtreeJournal")
+        for case in containers["records"]
+        if case["valid"]
+    )
     return result
 
 

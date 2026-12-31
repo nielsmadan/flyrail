@@ -1,7 +1,7 @@
 import math
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +28,7 @@ from flyrail._resource_io import (
     ancestors,
     failure,
     require,
-    resource_ancestors,
+    require_resource,
     unsupported,
     validate_kind,
 )
@@ -49,12 +49,22 @@ from flyrail._resource_models import (
 from flyrail._resource_plan import (
     artifact_claim,
     plan_resource,
+    recorded_selectors,
     resource,
     snapshot_resource,
     stored_receipt,
     summary,
 )
-from flyrail._resource_transaction import cleanup, pending_recovery, prepare, publish, recover
+from flyrail._resource_transaction import (
+    Journal,
+    cleanup,
+    finish_committed,
+    pending_recovery,
+    plan_ancestors,
+    prepare,
+    publish,
+    recover,
+)
 from flyrail._state import (
     destination_key,
     index_key,
@@ -206,6 +216,17 @@ def _references(
     return result
 
 
+def _selectors(
+    rendered: RenderedBundle, resolved: dict[str, ResourceRef]
+) -> dict[ResourceRef, tuple[str, ...]]:
+    selectors: dict[ResourceRef, tuple[str, ...]] = {}
+    for artifact in rendered.artifacts:
+        if artifact.subtree is not None:
+            ref = resolved[artifact.id]
+            selectors[ref] = (*selectors.get(ref, ()), artifact.subtree)
+    return selectors
+
+
 def _order(
     plans: tuple[ResourcePlan, ...], rendered: RenderedBundle, by_id: dict[str, ResourceRef]
 ) -> tuple[ResourcePlan, ...]:
@@ -335,8 +356,11 @@ def _preview(
         else ((), ())
     )
     completed_refs = {receipt.resource for receipt in completed}
+    desired_selectors = _selectors(rendered, resolved)
     snapshots = {
-        ref: snapshot_resource(target.store, ref) for ref in refs if ref not in completed_refs
+        ref: snapshot_resource(target.store, ref, identifier, desired_selectors.get(ref, ()))
+        for ref in refs
+        if ref not in completed_refs
     }
     if not loadout:
         protect_scopes(
@@ -594,7 +618,7 @@ def _installation_state(
                 _check_receipt(target.store, index, ref)
                 if ref in active_refs:
                     require_authority(target.store, ref)
-                observed = summary(target.store, ref)
+                observed = summary(target.store, ref, bundle_id)
                 if retained_only:
                     observed = replace(
                         observed,
@@ -673,6 +697,7 @@ def locks(
     refs: tuple[ResourceRef, ...],
     timeout: float,
     *,
+    selectors: Mapping[ResourceRef, tuple[str, ...]] | None = None,
     check: Callable[[], None] | None = None,
     metadata_only: tuple[ResourceRef, ...] = (),
     on_resource_busy: Callable[[], None] | None = None,
@@ -709,9 +734,21 @@ def locks(
         if check is not None:
             check()
         for ref in ordered:
-            validate_kind(ref)
-            create_parents(ref.destination)
-            admit(target.store, ref)
+            try:
+                validate_kind(ref)
+                create_parents(ref.destination)
+                admit(
+                    target.store,
+                    ref,
+                    (
+                        *recorded_selectors(target.store, ref, identifier),
+                        *(selectors or {}).get(ref, ()),
+                    ),
+                )
+            except (ObservationFailure, _UnsafeDestination):
+                with suppress(OSError, ObservationFailure, ValueError):
+                    finish_committed(target.store, ref)
+                raise
         yield tuple(created)
 
 
@@ -723,7 +760,7 @@ def _fresh(preview: LifecyclePreview, *, created: tuple[Ancestor, ...] = ()) -> 
 
     def checked(plan: ResourcePlan) -> tuple[Ancestor, ...]:
         destination, staging = plan.resource.destination, plan.transaction_directory / "staging"
-        current = resource_ancestors(destination, staging)
+        current = plan_ancestors(plan)
         added = {
             item
             for item in created
@@ -736,7 +773,7 @@ def _fresh(preview: LifecyclePreview, *, created: tuple[Ancestor, ...] = ()) -> 
     resources = []
     for plan in preview.resources:
         destination = plan.resource.destination
-        require(destination, plan.before)
+        require_resource(plan.resource, plan._selectors, plan.before)
         if store.read(resource_key(destination, "receipt")) != (
             None if plan.previous is None else encode(plan.previous)
         ):
@@ -921,7 +958,7 @@ def _run(preview: LifecyclePreview) -> InstallationResult:
                     require(condition.resolved, revision)
             publish(target.store, journal)
             committed = True
-            if any(
+            if isinstance(journal, Journal) and any(
                 condition.resolved == plan.resource.destination
                 for condition in preview._read_preconditions
             ):
@@ -1006,6 +1043,7 @@ def locked_preview(
         preview.target,
         tuple(plan.resource for plan in preview.resources) + completed,
         lock_timeout,
+        selectors={plan.resource: plan._selectors for plan in preview.resources},
         check=lambda: _require_preconditions(preview),
         metadata_only=completed,
         on_resource_busy=on_resource_busy,
@@ -1106,7 +1144,7 @@ def _recover_locked(
             relevant = tuple(ref for ref in refs if ref not in completed_refs)
             for ref in relevant:
                 validate_kind(ref)
-            snapshots = {ref: snapshot_resource(target.store, ref) for ref in relevant}
+            snapshots = {ref: snapshot_resource(target.store, ref, identifier) for ref in relevant}
             reconciled = reconciled_cleanup(index, target, snapshots, remaining)
             if reconciled != index:
                 write_record(
@@ -1196,7 +1234,8 @@ def _sync(
         index = _index(identifier, target)
         if isinstance(index, LoadoutIndex):
             raise failure(ErrorCode.CONFLICT, DIRECT_MUTATION, target.store.location)
-        refs = _references(rendered, index, target, bundle)
+        resolved = {artifact.id: resource(artifact) for artifact in rendered.artifacts}
+        refs = _references(rendered, index, target, bundle, resolved)
         provenance = scope_indexes(target.store, identifier, target.context_digest, refs)
 
         def check() -> None:
@@ -1223,7 +1262,8 @@ def _sync(
                     ),
                 )
 
-        with locks(identifier, target, refs, lock_timeout, check=check):
+        selectors = _selectors(rendered, resolved)
+        with locks(identifier, target, refs, lock_timeout, selectors=selectors, check=check):
             recovered = _recover_locked(identifier, target, index, refs)
             if recovered.error is not None:
                 return recovered

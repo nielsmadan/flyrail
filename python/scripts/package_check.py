@@ -101,6 +101,7 @@ def verify_artifacts(project: Path, wheel: Path, sdist: Path) -> None:
         for name in (
             "bundles.json",
             "configurations.json",
+            "containers.json",
             "edits.json",
             "translations.json",
             "hooks.json",
