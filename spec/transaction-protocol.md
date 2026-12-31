@@ -196,6 +196,21 @@ has no recognizable commit. Recovery refuses it with `RECOVERY_NEEDED` and
 retains the journal, its preparation, the destination and the transaction
 directory as evidence.
 
+For a whole-resource `Journal` transaction, when a pre-commit journal has no
+backup (for example, interruption occurred before the first move to `backup/`)
+and the destination is absent or holds an unrecognized revision, rollback cannot
+restore the previous revision. Recovery reports `RECOVERY_NEEDED`
+(`cannot restore complete previous revision`) and `INCOMPLETE`, preserving the
+journal, preparation, receipt, index, authority record, and transaction directory.
+A copy of the original content with a new inode remains refused with
+`cannot restore complete previous revision`; an exact inode whose timestamps are
+later than the preparation boundary is refused with
+`destination revision changed after preparation`. Moving the exact original back
+untouched (with timestamps no later than the preparation boundary) allows a
+source-free retry to recover. Within one installation recovery call, returning
+`INCOMPLETE` stops before later resources in that installation; destinations
+independent of the affected resource and its locks remain unaffected.
+
 Rollback requires complete recognized revisions. It never selectively recomposes
 a foreign edit around an owned selection. On Windows, restore a recognized private
 backup to the public destination before restoring original security there.

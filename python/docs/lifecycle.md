@@ -278,3 +278,70 @@ modification time is no later than the time the transaction was prepared. The
 Locks coordinate Flyrail writers, not hostile same-user processes. There is no
 cross-resource atomicity, simultaneous multi-file visibility or power-loss
 durability guarantee.
+
+## Missing destinations and interrupted recovery
+
+A missing owned destination can mean either an ordinary local deletion with no
+interrupted transaction, or an interrupted write whose rollback cannot find a
+recognized revision. Check `recovery_paths` and pending state before deciding
+how to respond.
+
+| Situation | Observed state | Public recovery result |
+| --- | --- | --- |
+| Normal missing owned unit (no `preparation` or `journal`) | `recovery_paths` is empty. `inspect_installation` reports `EditStatus.MODIFIED` and `is_current=False`; skill `inspect` reports `ObservationState.UNKNOWN` with `ErrorCode.MODIFIED` (`owned resource has local modifications`). | `recover_installation` returns `UNCHANGED` with no error. Handle it as normal drift: default `preview` is non-applicable (`ChangeAction.CONFLICT` with `ErrorCode.MODIFIED`), and default `sync`, `remove`, `update`, and `uninstall` fail with `ErrorCode.MODIFIED` (whole files, trees, and skill containers can be replaced or removed with `replace_modified=True`). |
+| Interrupted pre-commit write, recorded original still intact (including an edited resource captured before the interruption) | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED`. `preview` is non-applicable (`ChangeAction.CONFLICT`). | `recover_installation` returns `APPLIED`, clears `preparation`, `journal`, and the transaction directory, and leaves the original destination intact. Skill `update` recovers and converges in one call (pass `replace_modified=True` if the preserved original has local edits; otherwise `update` recovers and then fails with `ErrorCode.MODIFIED`). |
+| Interrupted pre-commit write, usable backup present (`backup/resource` exists; destination is absent or holds the published revision) | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED`. | `recover_installation` restores the backup to the destination, clears `preparation`, `journal`, and the transaction directory, and returns `APPLIED`. Skill `update` recovers and converges in one call (pass `replace_modified=True` if the restored original has local edits; otherwise `update` recovers and then fails with `ErrorCode.MODIFIED`). |
+| Interrupted pre-commit write before the first move (`backup/` is empty), original destination deleted, moved, or replaced | `recovery_paths` names the transaction directory; skill `inspect` reports `ObservationState.RECOVERY_NEEDED` (and can also carry the `ErrorCode.MODIFIED` claim error). `preview` is non-applicable (`ChangeAction.CONFLICT`). | `recover_installation`, `sync`, `remove`, and skill `update`/`uninstall` return `INCOMPLETE` with `ErrorCode.RECOVERY_NEEDED` (`cannot restore complete previous revision`), `path` set to the destination, and the transaction directory in `recovery_paths`. `replace_modified=True` does not bypass recovery. |
+
+When recovery returns `INCOMPLETE` because neither the recorded original nor a
+usable backup can be recognized:
+
+- **Preserve all evidence.** Keep the installation index, receipts, `preparation`
+  and `journal` records, authority records, and the reported transaction directory
+  (including `staging/` and `backup/`). Do not delete the store or its per-destination
+  state to clear the error; clearing state drops ownership records and leaves the
+  store unable to reconcile the transaction or previous baselines.
+- **Keep the manual staging recipe narrowly scoped.** The hand-written cleanup
+  recipe under [Results](#results) handles only a copied store whose recorded
+  transaction directory still exists outside the store's current staging location.
+  Do not broaden it to a generic broken or unreconcilable journaled transaction.
+- **Report the error and paths directly.** Surface the resource `destination`,
+  `error.code`, `error.message`, `error.path`, and every path in `recovery_paths`.
+  For `apply_preview` on a preview that already carries a resource `error` (such as
+  `ErrorCode.MODIFIED` on a missing destination), `apply_preview` returns that
+  error with `FAILED`; inspect `preview.resources` / `PlanSummary.changes` or call
+  `recover_installation` to surface `recovery_paths` and the `RECOVERY_NEEDED` cause.
+- **What the user can do.** If the original destination was moved rather than
+  deleted, moving that exact original back untouched (preserving content, inode
+  identity, permissions/security metadata, and modification/birth times no later
+  than the transaction directory's preparation boundary) lets
+  `recover_installation` (or `remove`/`uninstall` and `sync`/`update`, which
+  recover before planning) clear the journal and preparation. `recover_installation`
+  returns `APPLIED`; follow-on mutations return `FAILED` with `ErrorCode.MODIFIED`
+  after recovery if the restored original has local edits and
+  `replace_modified=True` is not passed. Restoring a copy with a new inode or
+  replacing the path with different content remains refused with `INCOMPLETE` and
+  `ErrorCode.RECOVERY_NEEDED` (`cannot restore complete previous revision`), and an
+  exact inode with timestamps later than the preparation boundary is refused with
+  `INCOMPLETE` and `ErrorCode.RECOVERY_NEEDED`
+  (`destination revision changed after preparation`). If the original is permanently
+  gone, the destination stays blocked while Flyrail preserves evidence; there is
+  no force-reset or force-recovery API.
+- **Scope of the block.** Destinations independent of the affected resource and
+  its locks continue to install, update, and remove normally. Inside a single
+  multi-resource installation, `recover_installation` returns on the first
+  `INCOMPLETE` resource, so earlier resources in that call keep their `APPLIED`
+  or `UNCHANGED` result while later resources are not attempted until the blocked
+  resource resolves.
+
+After `recover_installation` returns `APPLIED` or `UNCHANGED`, pending logical
+membership can still remain on the installation index (`observation.pending` may
+be `True`, in which case `observation.is_current` is `False`). Re-read file
+existence, imports, and other host selection conditions, then build and apply a
+fresh `preview` or `preview_removal` (or call `sync`/`remove`). A preview
+captured before recovery remains stale: `apply_preview` returns `FAILED` with
+`ErrorCode.RECOVERY_NEEDED` (`preview requires recovery and re-observation`)
+before recovery when no resource plan error takes precedence, and with
+`ErrorCode.CONCURRENT_CHANGE` (`preview recovery changed` or
+`complete resource revision changed`) after recovery clears the transaction or
+restores a backup.

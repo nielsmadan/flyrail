@@ -150,7 +150,10 @@ artifact when an application must only modify an existing document.
 `InstallationResult`. It recovers resource transactions and recognized index
 preparations under the same locks as `sync`, without applying a desired bundle or
 removing healthy ownership. `APPLIED` reports completed recovery work and
-`UNCHANGED` reports that no recovery was needed. An absent index is a no-op.
+`UNCHANGED` reports that no recovery was needed; an absent index is a no-op.
+`INCOMPLETE` with `ErrorCode.RECOVERY_NEEDED` leaves the transaction evidence
+intact when no recognized original revision or backup can be restored (see
+[missing destinations and interrupted recovery](lifecycle.md#missing-destinations-and-interrupted-recovery)).
 Pending/residual logical membership can remain after successful recovery and is
 reconciled by the next update or removal. Check errors and recovery paths, re-read
 application selection conditions, and build a fresh `preview` or `preview_removal`
@@ -308,8 +311,11 @@ targets. See [destinations and observations](inspection.md).
 An `InstallationResult` has aggregate status, final observation, per-resource
 results, notices and an optional operation error. Check all of them:
 `PARTIAL` means resources committed before another step failed;
-`INCOMPLETE` means unresolved recovery work remains. An individual resource can
-be committed while its cleanup still reports an error.
+`INCOMPLETE` means unresolved recovery work remains. When recovery reports
+`INCOMPLETE` with `ErrorCode.RECOVERY_NEEDED`, report the error and
+`recovery_paths` without clearing the store or its per-destination records; see
+[missing destinations and interrupted recovery](lifecycle.md#missing-destinations-and-interrupted-recovery).
+An individual resource can be committed while its cleanup still reports an error.
 
 `TargetError` carries a code, message, optional path and OS errno. Expected
 filesystem/conflict/recovery failures become results. Invalid public arguments
