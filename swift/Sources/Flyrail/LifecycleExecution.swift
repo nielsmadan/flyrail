@@ -13,11 +13,13 @@ package enum LifecycleExecution {
     package static func locks(bundleID: String, target: InstallationTarget, expected: IndexRecord?,
                               resources: [ResourceRef], timeout: Duration,
                               metadataOnly: Set<ResourceRef> = [],
+                              selectors: [ResourceRef: [String]] = [:],
                               onIndexMatch: (IndexRecord?) -> Void = { _ in },
                               validateResources: () throws -> Void = {}) throws -> NativeTransactionLocks
     {
         try NativeTransactionLocks(target: target, bundleID: bundleID, resources: resources, timeout: timeout,
-                                   metadataOnly: metadataOnly, validateResources: validateResources)
+                                   metadataOnly: metadataOnly, selectors: selectors,
+                                   validateResources: validateResources)
         {
             try StateRecords.requireIndex(target.store, key: InstallationIndex.key(bundleID: bundleID, target: target),
                                           expected: expected,
@@ -38,6 +40,7 @@ package enum LifecycleExecution {
             bundleID: preview.bundleID, target: preview.target, expected: preview.indexRecord,
             resources: preview.lockResources, timeout: timeout,
             metadataOnly: Set(preview.completedRetirements.map(\.resource)),
+            selectors: Dictionary(uniqueKeysWithValues: preview.resources.map { ($0.resource, $0.selectors) }),
             onIndexMatch: onIndexMatch,
             validateResources: { try LifecyclePlanning.requireRecordPreconditions(preview) },
         )
@@ -144,13 +147,18 @@ package enum LifecycleExecution {
         let record = try InstallationIndex.readRecord(bundleID: bundleID, target: target)
         let recovered = try recoverResources(record: record, target: target, locks: locks, seam: seam)
         guard recovered.error == nil, let activation = record?.activation, activation.phase == .cleanupPending else {
+            if recovered.error == nil {
+                try requireContainers(locks.resources)
+            }
             return try recoveryResult(recovered, bundleID: bundleID, target: target)
         }
         let changed = recovered.resources.contains { $0.status == .applied }
         do {
             let evidence = try LoadoutRetention.retained(activation, target: target)
+            let completed = Set(evidence.completed.map(\.resource))
+            try requireContainers(locks.resources.filter { !completed.contains($0) })
             let states = try LifecyclePlanning.snapshots(locks.resources, excluding: evidence.completed,
-                                                         store: target.store)
+                                                         store: target.store, bundleID: bundleID)
             let retiring = try LoadoutRetention.retireable(activation.index, target: target, snapshots: states,
                                                            retained: evidence.retained)
             let reconciled = try LoadoutIndex(index: activation.index, activationID: activation.activationID,
@@ -173,6 +181,12 @@ package enum LifecycleExecution {
                                           ),
                                           resources: recovered.resources,
                                           error: NativeTransactionExecution.detail(error))
+        }
+    }
+
+    private static func requireContainers(_ resources: [ResourceRef]) throws {
+        for resource in resources where resource.kind == .skillContainer {
+            try ResourceAdmission.validateKind(resource)
         }
     }
 
@@ -247,6 +261,7 @@ package enum LifecycleExecution {
             )
             let locks = try locks(
                 bundleID: bundleID, target: target, expected: index, resources: references, timeout: lockTimeout,
+                selectors: group.selectors,
                 validateResources: {
                     let scopes = try LoadoutRetention.scopes(bundleID: bundleID, target: target, resources: references)
                     let receipts = try references

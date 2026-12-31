@@ -10,23 +10,11 @@ package enum NativeTransactionBudget {
         }
         try validateRevision(plan.before, destination: destination)
         try validateRevision(plan.after, destination: destination)
-        let changed = plan.before != plan.after
-        let staged = try changed ? boundedRevision(plan.after) : plan.before
-        let receipt = try Receipt(
-            resource: plan.resource, transactionID: plan.receipt.transactionID, claims: plan.receipt.claims,
-            provenance: plan.receipt.provenance,
-            createdDirectories: plan.receipt.createdDirectories.compactMap { marker in
-                staged.nodes.first { exactTextEqual($0.path, marker.path) }
-            },
-        )
-        let captured = try boundedAncestors(plan)
-        let journal = try Journal(
-            resource: plan.resource, previous: plan.previous, receipt: receipt,
-            before: plan.before, staged: staged, published: staged, backup: plan.before, ancestors: captured,
-        )
-        let receiptBytes = try StateCodec.encode(receipt).count
+        let journal = try boundedJournal(plan)
+        let receiptBytes = try StateCodec.encode(journal.receipt).count
         let journalBytes = try StateCodec.encode(journal).count
-        let storage = changed ? staged.nodes + plan.before.nodes : []
+        let storage = try (journal.container?.created ?? []) + journal.moves(plan.transactionDirectory)
+            .filter(\.changed).flatMap { $0.staged.nodes + $0.before.nodes }
         let nodes = storage.count + 3
         let total = storage.reduce(0) { $0 + ($1.data?.count ?? 0) } + receiptBytes + journalBytes
         guard nodes <= NativeLimits.default.maximumNodes,
@@ -63,11 +51,33 @@ package enum NativeTransactionBudget {
         path.isEmpty ? 0 : path.split(separator: "/").count
     }
 
+    private static func boundedJournal(_ plan: ResourcePlan) throws -> JournalRecord {
+        let ancestors = try boundedAncestors(plan)
+        guard plan.resource.kind == .skillContainer else {
+            let staged = try plan.before == plan.after ? plan.before : boundedRevision(plan.after)
+            return try .resource(Journal(
+                resource: plan.resource, previous: plan.previous, receipt: plan.receipt,
+                before: plan.before, staged: staged, published: staged, backup: plan.before, ancestors: ancestors,
+            ))
+        }
+        return try .container(plan.containerJournal(
+            created: plan.createdDirectories.map(boundedNode),
+            staged: plan.selectors.map { selector in
+                let before = try plan.before.subtree(selector)
+                let after = try plan.after.subtree(selector)
+                return try before == after ? before : boundedRevision(after)
+            },
+            ancestors: ancestors,
+        ))
+    }
+
+    private static func boundedNode(_ node: Node) throws -> Node {
+        try Node(path: node.path, data: node.data, mode: node.mode, uid: node.uid, gid: node.gid,
+                 device: Count(UInt64(UInt32.max)), inode: Count(UInt64.max), security: node.security)
+    }
+
     private static func boundedRevision(_ revision: Revision) throws -> Revision {
-        try Revision(nodes: revision.nodes.map {
-            try Node(path: $0.path, data: $0.data, mode: $0.mode, uid: $0.uid, gid: $0.gid,
-                     device: Count(UInt64(UInt32.max)), inode: Count(UInt64.max), security: $0.security)
-        })
+        try Revision(nodes: revision.nodes.map(boundedNode))
     }
 
     private static func boundedAncestors(_ plan: ResourcePlan) throws -> [Ancestor] {

@@ -9,6 +9,7 @@ use flyrail::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -432,4 +433,154 @@ fn loadout_source_lifecycle() {
         fs::read_to_string(root.0.join("source/loadout.toml")).expect("restored manifest"),
         manifest
     );
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct Evidence {
+    inode: u64,
+    modified: (i64, i64),
+    mode: u32,
+    content: Option<Vec<u8>>,
+}
+
+fn evidence(root: &Path) -> BTreeMap<PathBuf, Evidence> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).expect("listing") {
+            let path = entry.expect("entry").path();
+            let metadata = fs::symlink_metadata(&path).expect("metadata");
+            let content = if metadata.is_symlink() {
+                let target = fs::read_link(&path).expect("link target");
+                Some(target.into_os_string().into_encoded_bytes())
+            } else if metadata.is_file() {
+                Some(fs::read(&path).expect("content"))
+            } else {
+                pending.push(path.clone());
+                None
+            };
+            found.insert(
+                path,
+                Evidence {
+                    inode: metadata.ino(),
+                    modified: (metadata.mtime(), metadata.mtime_nsec()),
+                    mode: metadata.mode(),
+                    content,
+                },
+            );
+        }
+    }
+    found
+}
+
+struct Neighborhood {
+    root: Root,
+    skills: PathBuf,
+    store: Arc<DirectoryStore>,
+}
+
+impl Neighborhood {
+    fn new(tag: &str) -> Self {
+        let root = Root::new(tag);
+        let registration = format!("source = '{}'\n", root.0.join("source").display());
+        root.write("home/.config/loadout/config.toml", &registration);
+        root.write(
+            "source/loadout.toml",
+            "[[source]]\nname='local'\npath='.'\n[claude]\ninstructions=[]\n",
+        );
+        root.write("source/skills/neighbor/SKILL.md", &skill_document("1"));
+        let skills = root.0.join("source/skills");
+        symlink("missing", skills.join("neighbor/dangling")).expect("sibling link");
+        symlink("missing", skills.join("dangling")).expect("root link");
+        let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+        Self {
+            root,
+            skills,
+            store,
+        }
+    }
+
+    fn plan(&self, version: &str) -> flyrail::LoadoutPreview {
+        let document =
+            BundleEntry::file("SKILL.md", skill_document(version).into_bytes()).expect("document");
+        let tree = TreeContent::new([document]).expect("tree");
+        let bundle = Bundle::from_artifacts(
+            BundleIdentity::new("toolbox", version).expect("bundle id"),
+            [Artifact::Skill(
+                SkillArtifact::new("probe", "probe", tree).expect("skill"),
+            )],
+            [],
+            [],
+        )
+        .expect("bundle");
+        let LoadoutDiscovery::Available(setup) =
+            discover_loadout(&self.root.0.join("home"), None, &BTreeMap::new()).expect("context")
+        else {
+            unreachable!("fixture setup")
+        };
+        let destination = setup
+            .select("local", &[Agent::Claude], false)
+            .expect("destination");
+        let options = LoadoutOptions::new(Platform::Linux);
+        preview_loadout(&bundle, &destination, self.store.clone(), options).expect("preview")
+    }
+}
+
+fn skill_document(version: &str) -> String {
+    format!("---\nname: probe\ndescription: Version {version}\n---\n")
+}
+
+#[test]
+fn loadout_lifecycle_leaves_neighboring_skills_and_links_alone() {
+    let space = Neighborhood::new("neighbors");
+    let before = evidence(&space.skills);
+    let container = fs::metadata(&space.skills).expect("container").ino();
+    let probe = space.skills.join("probe");
+    for version in ["1", "2"] {
+        let result = apply_loadout(&space.plan(version), Duration::ZERO);
+        assert_eq!(
+            result.lifecycle().status(),
+            OperationStatus::Applied,
+            "{result:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(probe.join("SKILL.md")).expect("skill"),
+            skill_document(version)
+        );
+        let mut neighbors = evidence(&space.skills);
+        neighbors.retain(|path, _| !path.starts_with(&probe));
+        assert_eq!(neighbors, before);
+    }
+    let plan = space.plan("2");
+    let removal = preview_loadout_removal("toolbox", plan.location(), space.store.clone(), false)
+        .expect("removal");
+    let removed = apply_loadout(&removal, Duration::ZERO);
+    assert_eq!(
+        removed.lifecycle().status(),
+        OperationStatus::Applied,
+        "{removed:?}"
+    );
+    assert_eq!(evidence(&space.skills), before);
+    assert_eq!(
+        fs::metadata(&space.skills).expect("container").ino(),
+        container
+    );
+}
+
+#[test]
+fn loadout_refuses_a_link_at_the_selected_skill_without_following_it() {
+    let space = Neighborhood::new("selected-link");
+    let probe = space.skills.join("probe");
+    symlink("neighbor", &probe).expect("selected link");
+    let source = space.root.0.join("source");
+    let before = evidence(&source);
+    let plan = space.plan("1");
+    assert!(!plan.applicable());
+    let result = apply_loadout(&plan, Duration::ZERO);
+    let error = result.lifecycle().error().expect("refusal");
+    assert_eq!(
+        (error.code(), error.path()),
+        (ErrorCode::UnsafePath, Some(probe.as_path()))
+    );
+    assert_eq!(evidence(&source), before);
 }

@@ -131,6 +131,11 @@ def recognized_transaction_directory(
 
 
 def read_record(store: StateStore, key: str, cls: type[T]) -> T | None:
+    value = read_tagged(store, key, (cls,))
+    return value if isinstance(value, cls) else None
+
+
+def read_tagged(store: StateStore, key: str, tags: tuple[type[object], ...]) -> object | None:
     data = store.read(key)
     if data is None:
         return None
@@ -140,7 +145,7 @@ def read_record(store: StateStore, key: str, cls: type[T]) -> T | None:
         raise ObservationFailure(
             ErrorCode.INVALID_STATE, f"{key}: {error}", store.location
         ) from error
-    if type(value) is not cls:
+    if type(value) not in tags:
         raise ObservationFailure(
             ErrorCode.INVALID_STATE, f"{key}: record has the wrong type", store.location
         )
@@ -203,6 +208,30 @@ def store_lock(store: StateStore, name: str, timeout: float) -> Iterator[None]:
         raise ObservationFailure(ErrorCode.BUSY, str(error), store.location) from error
 
 
+def _subtree_transaction_entries(root: Path, subtrees: tuple[str, ...]) -> list[Path]:
+    entries: list[Path] = []
+    selected = [root / subtree for subtree in subtrees]
+    directories = {root}.union(
+        parent for path in selected for parent in path.parents if root in parent.parents
+    )
+    for directory in sorted(directories):
+        if not os.path.lexists(directory):
+            continue
+        metadata = directory.lstat()
+        _safe(metadata, directory)
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise _UnsafeDestination("skill container path must be a directory", directory)
+        entries.extend(directory / name for name in os.listdir(directory) if _management_name(name))
+    for path in selected:
+        if not os.path.lexists(path):
+            continue
+        metadata = path.lstat()
+        _safe(metadata, path)
+        if stat.S_ISDIR(metadata.st_mode):
+            entries.extend(_transaction_entries(path))
+    return entries
+
+
 def _transaction_entries(destination: Path) -> list[Path]:
     entries = []
     pending = [destination]
@@ -224,7 +253,11 @@ def _transaction_entries(destination: Path) -> list[Path]:
 
 
 def hierarchy_conflicts(
-    store: StateStore, authority: ResourceAuthority, *, whole_tree: bool
+    store: StateStore,
+    authority: ResourceAuthority,
+    *,
+    whole_tree: bool,
+    subtrees: tuple[str, ...] | None = None,
 ) -> tuple[Path, ...]:
     if not isinstance(whole_tree, bool):
         raise TypeError("whole_tree must be a boolean")
@@ -241,5 +274,9 @@ def hierarchy_conflicts(
                 if ref is not None and destination in ref.destination.parents:
                     conflicts.append(ref.destination)
         if destination.exists():
-            conflicts.extend(_transaction_entries(destination))
+            conflicts.extend(
+                _transaction_entries(destination)
+                if subtrees is None
+                else _subtree_transaction_entries(destination, subtrees)
+            )
     return tuple(sorted(set(conflicts)))

@@ -7,6 +7,11 @@ package struct NativeResourceSnapshot: Sendable, Equatable {
     package let stamps: [NativeStamp]
 }
 
+package struct NativeContainerSnapshot: Sendable, Equatable {
+    package let revision: Revision
+    package let occupied: Set<String>
+}
+
 package enum NativeObservation {
     package static func snapshot(
         _ path: ResourcePath, limits: NativeLimits = .default,
@@ -30,13 +35,61 @@ package enum NativeObservation {
         {
             throw nativeFailure(.concurrentChange, "path changed during inspection", path)
         }
-        let ordered = walker.nodes.indices.sorted {
-            walker.nodes[$0].path.utf8.lexicographicallyPrecedes(walker.nodes[$1].path.utf8)
-        }
+        let ordered = walker.nodes.indices.sorted { utf8Less(walker.nodes[$0].path, walker.nodes[$1].path) }
         return try NativeResourceSnapshot(
             revision: Revision(nodes: ordered.map { walker.nodes[$0] }),
             ancestors: parent.ancestors, stamps: ordered.map { walker.bindings[$0].stamp },
         )
+    }
+
+    package static func container(
+        _ root: ResourcePath, selectors: [String], limits: NativeLimits = .default,
+    ) throws -> NativeContainerSnapshot {
+        let selected = outermost(selectors)
+        try requireOneSpelling(selected, in: root)
+        guard let parent = try NativeFilesystem.parent(root) else {
+            return try NativeContainerSnapshot(revision: snapshot(root, limits: limits).revision, occupied: [])
+        }
+        let walker = NativeRevisionWalk(limits: limits)
+        _ = try walker.container(
+            parent.descriptor, name: parent.name, path: root, relative: "", selected: selected,
+        )
+        try walker.finish(parent.descriptor)
+        try parent.validate()
+        if walker.nodes.isEmpty,
+           try NativeFilesystem.metadata(parent.descriptor.raw, name: parent.name, path: root) != nil
+        {
+            throw nativeFailure(.concurrentChange, "path changed during inspection", root)
+        }
+        return try NativeContainerSnapshot(
+            revision: Revision(nodes: walker.nodes.sorted { utf8Less($0.path, $1.path) }), occupied: walker.occupied,
+        )
+    }
+
+    private static func requireOneSpelling(_ selectors: [String], in root: ResourcePath) throws {
+        var spellings: [String: String] = [:]
+        for path in selectors.flatMap(Flyrail.ancestors) {
+            guard exactTextEqual(spellings[portablePathKey(path), default: path], path) else {
+                throw try nativeFailure(.unsafePath, "managed directory spelling mismatch", appendPath(root, path))
+            }
+            spellings[portablePathKey(path)] = path
+        }
+    }
+
+    package static func resource(_ resource: ResourceRef, selectors: [String]) throws -> NativeContainerSnapshot {
+        guard resource.kind == .skillContainer else {
+            return try NativeContainerSnapshot(revision: snapshot(resource.destination).revision, occupied: [])
+        }
+        return try container(resource.destination, selectors: selectors)
+    }
+
+    package static func directory(_ parent: NativeParent, relative: String) throws -> Node? {
+        let walker = NativeRevisionWalk(limits: .default)
+        _ = try walker.container(
+            parent.descriptor, name: parent.name, path: parent.path, relative: "", selected: [],
+        )
+        try walker.finish(parent.descriptor)
+        return try walker.nodes.first?.moved(to: relative)
     }
 
     package static func ancestors(_ path: ResourcePath) throws -> [Ancestor] {
@@ -62,6 +115,19 @@ package enum NativeObservation {
             throw nativeFailure(.concurrentChange, "complete resource revision changed", path)
         }
     }
+
+    package static func requireResource(
+        _ resource: ResourceRef, selectors: [String], revision: Revision,
+    ) throws {
+        guard try self.resource(resource, selectors: selectors).revision == revision else {
+            throw nativeFailure(.concurrentChange, "complete resource revision changed", resource.destination)
+        }
+    }
+}
+
+private enum NativeEntries: Equatable {
+    case complete([[UInt8]])
+    case selected(keys: Set<String>, matches: [String: [[UInt8]]])
 }
 
 private struct NativeNodeBinding {
@@ -69,7 +135,7 @@ private struct NativeNodeBinding {
     let path: ResourcePath
     let stamp: NativeStamp
     let security: Data
-    let names: [[UInt8]]?
+    let entries: NativeEntries?
     var children: [Int] = []
 }
 
@@ -78,6 +144,7 @@ private final class NativeRevisionWalk {
     var totalBytes = 0
     var nodes: [Node] = []
     var bindings: [NativeNodeBinding] = []
+    var occupied: Set<String> = []
 
     init(limits: NativeLimits) {
         self.limits = limits
@@ -108,21 +175,13 @@ private final class NativeRevisionWalk {
             descriptor, path: path, maximumBytes: min(limits.maximumFileBytes, limits.maximumTotalBytes - totalBytes),
         )
         totalBytes += data?.count ?? 0
-        let names = try isDirectory ? NativeFilesystem.portableNames(descriptor, path: path) : nil
-        do {
-            try nodes.append(Node(
-                path: relative, data: data, mode: Count(UInt64(before.st_mode & 0o777)),
-                uid: Count(UInt64(before.st_uid)), gid: Count(UInt64(before.st_gid)),
-                device: Count(UInt64(UInt32(bitPattern: before.st_dev))), inode: Count(before.st_ino),
-                security: security,
-            ))
-        } catch let error as FlyrailValueError {
-            throw nativeFailure(.unsafePath, error.message, path)
-        }
+        let names = try isDirectory
+            ? NativeFilesystem.portableNames(descriptor, path: path, limit: limits.maximumNodes) : nil
+        try record(before, path: path, relative: relative, data: data, security: security)
         let index = bindings.count
         bindings.append(NativeNodeBinding(
             name: name, path: path, stamp: NativeStamp(opened),
-            security: security, names: names,
+            security: security, entries: names.map(NativeEntries.complete),
         ))
         var children: [Int] = []
         for child in names ?? [] {
@@ -141,11 +200,97 @@ private final class NativeRevisionWalk {
         return index
     }
 
+    func container(
+        _ parent: NativeDescriptor, name: [UInt8], path: ResourcePath, relative: String, selected: [String],
+    ) throws -> Int? {
+        let depth = relative.isEmpty ? 0 : ancestors(relative).count
+        guard nodes.count < limits.maximumNodes, depth <= limits.maximumDepth else {
+            throw nativeIO(ENOTSUP, message: "resource exceeds the node limit", path: path)
+        }
+        guard let before = try NativeFilesystem.metadata(parent.raw, name: name, path: path) else {
+            if depth > 0 {
+                throw nativeFailure(.concurrentChange, "listed path disappeared during inspection", path)
+            }
+            return nil
+        }
+        try NativeFilesystem.ordinary(before, path: path)
+        guard before.st_mode & S_IFMT == S_IFDIR else {
+            guard relative.isEmpty else { throw nativeFailure(.unsafePath, "expected a directory", path) }
+            return try walk(parent, name: name, path: path, relative: relative, depth: depth)
+        }
+        try NativeFilesystem.resourceMode(before.st_mode, path: path)
+        let descriptor = try NativeFilesystem.open(parent.raw, name: name, directory: true, path: path)
+        let stamp = NativeStamp(before)
+        guard try stamp.sameDirectory(as: NativeStamp(NativeFilesystem.stat(descriptor, path: path))) else {
+            throw nativeFailure(.concurrentChange, "file changed while opening", path)
+        }
+        let security = try NativeSecurity.capture(descriptor.raw, path: path)
+        try record(before, path: path, relative: relative, data: nil, security: security)
+        let names = Set(selected.map { String($0.prefix(while: { $0 != "/" })) })
+        let listed = try NativeFilesystem.names(descriptor, path: path, limit: .max)
+        let keys = Set(names.map(portablePathKey))
+        let matches = matching(listed, keys: keys)
+        let index = bindings.count
+        bindings.append(NativeNodeBinding(
+            name: name, path: path, stamp: stamp, security: security,
+            entries: .selected(keys: keys, matches: matches),
+        ))
+        var children: [Int] = []
+        for name in names.sorted(by: utf8Less) {
+            guard let found = matches[portablePathKey(name)], let first = found.first else { continue }
+            let child = try NativeFilesystem.child(path, Array(name.utf8))
+            guard found.count == 1 else { throw nativeFailure(.unsafePath, "portable filename collision", child) }
+            guard first == Array(name.utf8) else {
+                throw nativeFailure(.unsafePath, "managed directory spelling mismatch", child)
+            }
+            let inner = relative.isEmpty ? name : "\(relative)/\(name)"
+            let selection = selected.filter { isBelow($0, name) }.map {
+                String(decoding: $0.utf8.dropFirst(name.utf8.count + 1), as: UTF8.self)
+            }
+            let childIndex = selected.contains(where: { exactTextEqual($0, name) })
+                ? try walk(descriptor, name: first, path: child, relative: inner, depth: depth + 1)
+                : try container(descriptor, name: first, path: child, relative: inner, selected: selection)
+            if let childIndex {
+                children.append(childIndex)
+            }
+        }
+        if !Set(listed).isSubset(of: names.map { Array($0.utf8) }) {
+            occupied.insert(relative)
+        }
+        bindings[index].children = children
+        try validate(bindings[index], parent: parent, descriptor: descriptor)
+        return index
+    }
+
+    private func matching(_ listed: [[UInt8]], keys: Set<String>) -> [String: [[UInt8]]] {
+        listed.reduce(into: [:]) { matches, bytes in
+            guard let key = String(bytes: bytes, encoding: .utf8).map(portablePathKey), keys.contains(key) else {
+                return
+            }
+            matches[key, default: []].append(bytes)
+        }
+    }
+
+    private func record(
+        _ metadata: stat, path: ResourcePath, relative: String, data: Data?, security: Data,
+    ) throws {
+        do {
+            try nodes.append(Node(
+                path: relative, data: data, mode: Count(UInt64(metadata.st_mode & 0o777)),
+                uid: Count(UInt64(metadata.st_uid)), gid: Count(UInt64(metadata.st_gid)),
+                device: Count(UInt64(UInt32(bitPattern: metadata.st_dev))), inode: Count(metadata.st_ino),
+                security: security,
+            ))
+        } catch let error as FlyrailValueError {
+            throw nativeFailure(.unsafePath, error.message, path)
+        }
+    }
+
     func finish(_ parent: NativeDescriptor, index: Int = 0) throws {
         guard !bindings.isEmpty else { return }
         let binding = bindings[index]
         let descriptor = try NativeFilesystem.open(
-            parent.raw, name: binding.name, directory: binding.names != nil, path: binding.path,
+            parent.raw, name: binding.name, directory: binding.entries != nil, path: binding.path,
         )
         try validate(binding, parent: parent, descriptor: descriptor)
         for child in binding.children {
@@ -158,17 +303,32 @@ private final class NativeRevisionWalk {
         _ binding: NativeNodeBinding, parent: NativeDescriptor, descriptor: NativeDescriptor,
     ) throws {
         let path = binding.path
+        let stamp = try NativeStamp(NativeFilesystem.stat(descriptor, path: path))
+        let unchanged = if case .selected = binding.entries {
+            stamp.sameDirectory(as: binding.stamp)
+        } else {
+            stamp == binding.stamp
+        }
         guard try NativeFilesystem.identity(
             parent.raw, name: binding.name, descriptor: descriptor, path: path,
-        ), try NativeStamp(NativeFilesystem.stat(descriptor, path: path)) == binding.stamp else {
+        ), unchanged else {
             throw nativeFailure(.concurrentChange, "path changed during inspection", path)
         }
         guard try NativeSecurity.capture(descriptor.raw, path: path) == binding.security else {
             throw nativeFailure(.concurrentChange, "security metadata changed", path)
         }
-        if let names = binding.names {
-            guard try NativeFilesystem.portableNames(descriptor, path: path) == names else {
+        switch binding.entries {
+        case nil: break
+        case let .complete(names):
+            guard try NativeFilesystem.portableNames(
+                descriptor, path: path, limit: limits.maximumNodes,
+            ) == names else {
                 throw nativeFailure(.concurrentChange, "directory entries changed", path)
+            }
+        case let .selected(keys, matches):
+            let current = try NativeFilesystem.names(descriptor, path: path, limit: .max)
+            guard matching(current, keys: keys) == matches else {
+                throw nativeFailure(.concurrentChange, "selected directory entries changed", path)
             }
         }
     }

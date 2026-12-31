@@ -6,8 +6,8 @@ use flyrail::{
     FileContent, FileMode, Index, InstallationResult, InstallationTarget, InstructionArtifact,
     Journal, Key, ModelValue, OwnedSelection, Ownership, Preparation, Receipt, RenderedArtifact,
     RenderedBundle, ResourceAuthority, ResourceRef, Scalar, SectionContent, Selector, SelectorPart,
-    StructuredContent, TargetError, Value, decode, edit_document, encode, inspect_installation,
-    recover_installation, remove, sync,
+    StructuredContent, SubtreeJournal, TargetError, Value, decode, edit_document, encode,
+    inspect_installation, recover_installation, remove, sync,
 };
 use std::collections::BTreeMap;
 use std::env;
@@ -652,6 +652,7 @@ fn canonical_record(raw: &[u8]) -> Result<Vec<u8>, String> {
     match record.get("type").and_then(serde_json::Value::as_str) {
         Some("Index") => decode::<Index>(raw).map(|value| encode(&value)),
         Some("Journal") => decode::<Journal>(raw).map(|value| encode(&value)),
+        Some("SubtreeJournal") => decode::<SubtreeJournal>(raw).map(|value| encode(&value)),
         Some("Preparation") => decode::<Preparation>(raw).map(|value| encode(&value)),
         Some("Receipt") => decode::<Receipt>(raw).map(|value| encode(&value)),
         Some("ResourceRef") => decode::<ResourceRef>(raw).map(|value| encode(&value)),

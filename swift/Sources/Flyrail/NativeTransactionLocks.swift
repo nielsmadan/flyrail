@@ -10,7 +10,8 @@ package final class NativeTransactionLocks {
 
     package init(
         target: InstallationTarget, bundleID: String, resources requested: [ResourceRef], timeout: Duration,
-        metadataOnly: Set<ResourceRef> = [], validateResources: () throws -> Void = {},
+        metadataOnly: Set<ResourceRef> = [], selectors: [ResourceRef: [String]] = [:],
+        validateResources: () throws -> Void = {},
         validateIndex: () throws -> Void,
     ) throws {
         let store = target.store
@@ -30,9 +31,19 @@ package final class NativeTransactionLocks {
             }
             try validateResources()
             for resource in resources where !metadataOnly.contains(resource) {
-                try ResourceAdmission.validateKind(resource)
-                created += try NativeTransactionDirectory.createParents(of: resource.destination)
-                try ResourceAdmission.admit(resource, store: store)
+                do {
+                    try ResourceAdmission.validateKind(resource)
+                    created += try NativeTransactionDirectory.createParents(of: resource.destination)
+                    let receipt = try resource.kind == .skillContainer
+                        ? ResourceAdmission.storedReceipt(resource, store: store) : nil
+                    let owned = ResourceAdmission.ownedSelectors(receipt, bundleID: bundleID)
+                    try ResourceAdmission.admit(
+                        resource, store: store, selectors: owned + (selectors[resource] ?? []),
+                    )
+                } catch let error as TargetError where error.errno == nil {
+                    try? ResourceTransaction.finishCommitted(resource, store: store)
+                    throw error
+                }
             }
             self.target = target
             self.bundleID = bundleID

@@ -6,7 +6,8 @@ use crate::pool::spawn_promise;
 use crate::stores::NativeStateStore;
 use flyrail::{
     Index, Journal, LoadoutIndex, Preparation, Receipt, ResourceRef, StateStore, StoreError,
-    ValueError, decode, encode, set_interop_test_barrier, set_interop_test_cas_fault,
+    SubtreeJournal, ValueError, decode, encode, set_interop_test_barrier,
+    set_interop_test_cas_fault,
 };
 use napi::bindgen_prelude::{Object, PromiseRaw, Uint8Array, Unknown};
 use napi::{Env, JsValue};
@@ -291,6 +292,7 @@ fn canonical_state(state_type: &str, input: &[u8]) -> BindingResult<Vec<u8>> {
         "Index" => decode::<Index>(input).map(|record| encode(&record)),
         "LoadoutIndex" => decode::<LoadoutIndex>(input).map(|record| encode(&record)),
         "Journal" => decode::<Journal>(input).map(|record| encode(&record)),
+        "SubtreeJournal" => decode::<SubtreeJournal>(input).map(|record| encode(&record)),
         "Preparation" => decode::<Preparation>(input).map(|record| encode(&record)),
         "Receipt" => decode::<Receipt>(input).map(|record| encode(&record)),
         "ResourceRef" => decode::<ResourceRef>(input).map(|record| encode(&record)),

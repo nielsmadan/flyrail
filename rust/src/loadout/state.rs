@@ -11,7 +11,8 @@ use crate::resource_models::{
     Receipt, ResourceKind, ResourceRef, hexadecimal,
 };
 use crate::resource_plan::{
-    ResourceSnapshot, claim_observations, desired_revision, intact, stored_receipt,
+    ResourceSnapshot, Selectors, claim_observations, desired_revision, intact, missing_receipt,
+    stored_receipt,
 };
 use crate::state::{index_key, read_index, read_record, resource_key, store_failure};
 use crate::stores::StateStore;
@@ -236,14 +237,6 @@ fn is_runtime(root: Option<&Path>, path: &Path, claim: &OwnedClaim) -> bool {
         && matches!(claim.claim().kind(), Ownership::File | Ownership::Tree)
 }
 
-pub fn missing_receipt(reference: &ResourceRef) -> TargetError {
-    failure(
-        ErrorCode::InvalidState,
-        "recorded ownership receipt is missing; restore metadata before retrying",
-        reference.destination(),
-    )
-}
-
 fn invalid_claim(path: &Path) -> TargetError {
     failure(
         ErrorCode::InvalidState,
@@ -351,8 +344,10 @@ pub fn has_resource_recovery(
 
 pub fn snapshots(
     store: &dyn StateStore,
+    identifier: &str,
     refs: &[ResourceRef],
     completed: &[Receipt],
+    desired: &Selectors,
 ) -> Result<Snapshots, TargetError> {
     let completed = completed
         .iter()
@@ -361,7 +356,9 @@ pub fn snapshots(
     refs.iter()
         .filter(|reference| !completed.contains(reference))
         .map(|reference| {
-            ResourceSnapshot::read(store, reference).map(|state| (reference.clone(), state))
+            let selected = desired.get(reference).map_or(&[][..], Vec::as_slice);
+            ResourceSnapshot::read(store, reference, identifier, selected)
+                .map(|state| (reference.clone(), state))
         })
         .collect()
 }

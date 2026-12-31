@@ -6,6 +6,10 @@ package enum NativeTransactionPlanning {
         package let byID: [String: ResourceRef]
         package let requirements: [String: [ClaimRequirement]]
         package let stableRequirements: [String: [ClaimRequirement]]
+
+        package var selectors: [ResourceRef: [String]] {
+            artifacts.mapValues { $0.compactMap(\.subtree) }
+        }
     }
 
     package static func group(_ rendered: RenderedBundle) throws -> Group {

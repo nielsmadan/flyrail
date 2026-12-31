@@ -60,6 +60,11 @@ destination. Equivalent directory and preset routes that canonicalize to the
 same container can inspect, update or remove that installation in later calls,
 in any order, as long as they are given the same store.
 
+For a skills directory, `inspectInstallation` reads only the recorded skills. A
+skill of another bundle that cannot be read, for example because it contains a
+link or an unsupported extended attribute, is reported as modified and does not
+affect the status of the inspected bundle.
+
 ## Agent evidence
 
 `detectAgents({ searchPath, ... })` reports executable and macOS application

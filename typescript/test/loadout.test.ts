@@ -13,11 +13,14 @@ import {
   LoadoutPreview,
   LoadoutSetup,
   McpArtifact,
+  SkillArtifact,
+  TreeContent,
   ValueError,
   applyLoadout,
   applyLoadoutConfirmation,
   applyPreview,
   discoverLoadout,
+  fileEntry,
   inspectLoadout,
   inspectLoadoutActivation,
   previewLoadout,
@@ -28,6 +31,7 @@ import {
 } from 'flyrail';
 import { storeUnder } from './helpers/lifecycle.js';
 import { fixtureRoot, writeFiles } from './helpers/loadout.js';
+import { identity, plant, readTree, signature } from './helpers/tree.js';
 
 const registry = {
   'home/.config/loadout/config.toml': "source='{root}/source'\n",
@@ -40,13 +44,20 @@ const guide = (): Bundle =>
     new InstructionArtifact('guide', 'Read the diff.\n'),
   ]);
 
-const available = async (root: string): Promise<LoadoutSetup> => {
-  await writeFiles(root, registry);
+const skillText = (version: string): string =>
+  `---\nname: probe\ndescription: Version ${version}\n---\n`;
+
+const discovered = async (root: string): Promise<LoadoutSetup> => {
   const found = await discoverLoadout({ home: join(root, 'home'), environment: {} });
   if (found.status !== 'available') {
     throw new Error(`discovery was ${found.status}`);
   }
   return found.setup;
+};
+
+const available = async (root: string): Promise<LoadoutSetup> => {
+  await writeFiles(root, registry);
+  return discovered(root);
 };
 
 describe('Global Loadout', () => {
@@ -269,6 +280,47 @@ describe('Global Loadout', () => {
       { platform: 'macos' },
     );
     expect(accepted.applicable).toBe(true);
+  });
+
+  test('a skill lifecycle leaves neighboring skills and links alone', async () => {
+    const root = await fixtureRoot();
+    const { location } = (await available(root)).select('local', ['claude']);
+    const skills = join(root, 'source/skills');
+    await plant(skills, {
+      'neighbor/SKILL.md': skillText('1'),
+      'neighbor/dangling': { link: 'missing' },
+      dangling: { link: 'missing' },
+    });
+    const store = await storeUnder(root);
+    const neighbors = async () => ({
+      container: await identity(skills),
+      entries: await Promise.all(
+        ['neighbor', 'neighbor/SKILL.md', 'neighbor/dangling', 'dangling'].map((name) =>
+          signature(join(skills, name)),
+        ),
+      ),
+    });
+    const tree = await readTree(skills);
+    const before = await neighbors();
+    for (const version of ['1', '2']) {
+      const bundle = Bundle.fromArtifacts(new BundleIdentity('toolbox', version), [
+        new SkillArtifact(
+          'probe',
+          'probe',
+          new TreeContent([fileEntry('SKILL.md', Buffer.from(skillText(version)))]),
+        ),
+      ]);
+      const destination = (await discovered(root)).select('local', ['claude']);
+      const plan = await previewLoadout(bundle, destination, store, { platform: 'linux' });
+      const { lifecycle } = await applyLoadout(plan);
+      expect([lifecycle.status, lifecycle.error]).toEqual(['applied', null]);
+      expect(await readTree(skills)).toEqual({ ...tree, 'probe/SKILL.md': skillText(version) });
+      expect(await neighbors()).toEqual(before);
+    }
+    const removal = await previewLoadoutRemoval('toolbox', location, store);
+    expect((await applyLoadout(removal)).lifecycle.status).toBe('applied');
+    expect(await readTree(skills)).toEqual(tree);
+    expect(await neighbors()).toEqual(before);
   });
 
   test('an aborted discovery rejects with the reason', async () => {

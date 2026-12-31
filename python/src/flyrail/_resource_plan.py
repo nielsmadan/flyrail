@@ -1,10 +1,17 @@
 import os
 import sys
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 
-from flyrail._resource_io import failure, observe, resource_ancestors
+from flyrail._observation import ObservationFailure
+from flyrail._resource_io import (
+    failure,
+    observe_container,
+    observe_resource,
+)
 from flyrail._resource_models import (
     Node,
     OwnedClaim,
@@ -12,8 +19,10 @@ from flyrail._resource_models import (
     ResourceKind,
     ResourceRef,
     Revision,
+    outermost,
+    within,
 )
-from flyrail._resource_transaction import pending_recovery
+from flyrail._resource_transaction import pending_recovery, planned_ancestors, subtree
 from flyrail._schema import edit_schema_document, matches
 from flyrail._state import choose_transaction_directory, read_record, resource_key
 from flyrail.authority import Claim, Ownership
@@ -66,14 +75,7 @@ def selected(revision: Revision, claim: Claim) -> Revision:
         return revision
     if not isinstance(claim.selector, str):
         raise ValueError("subtree selector must be a path")
-    prefix = claim.selector + "/"
-    return Revision(
-        tuple(
-            replace(node, path=node.path[len(prefix) :] if node.path != claim.selector else "")
-            for node in revision.nodes
-            if node.path == claim.selector or node.path.startswith(prefix)
-        )
-    )
+    return subtree(revision, claim.selector)
 
 
 def replace_selection(revision: Revision, claim: Claim, content: Revision) -> Revision:
@@ -82,11 +84,7 @@ def replace_selection(revision: Revision, claim: Claim, content: Revision) -> Re
     if not isinstance(claim.selector, str):
         raise ValueError("subtree selector must be a path")
     prefix = claim.selector + "/"
-    nodes = [
-        node
-        for node in revision.nodes
-        if node.path != claim.selector and not node.path.startswith(prefix)
-    ]
+    nodes = [node for node in revision.nodes if not within(node.path, (claim.selector,))]
     if content.nodes and not nodes:
         nodes.append(new_node("", None, 0o755))
     nodes.extend(
@@ -187,23 +185,75 @@ def stored_receipt(store: StateStore, ref: ResourceRef) -> Receipt | None:
     return receipt
 
 
+def recorded_selectors(store: StateStore, ref: ResourceRef, identifier: str) -> tuple[str, ...]:
+    if ref.kind is not ResourceKind.SKILL_CONTAINER:
+        return ()
+    return owned_selectors(stored_receipt(store, ref), identifier)
+
+
 @dataclass(frozen=True, slots=True)
 class ResourceSnapshot:
     recovery: tuple[Path, ...]
     receipt: Receipt | None
     revision: Revision
+    selectors: tuple[str, ...] = ()
+    occupied: frozenset[str] = frozenset()
 
 
-def snapshot_resource(store: StateStore, ref: ResourceRef) -> ResourceSnapshot:
-    return ResourceSnapshot(
-        pending_recovery(store, ref), stored_receipt(store, ref), observe(ref.destination)
+def owned_selectors(receipt: Receipt | None, identifier: str) -> tuple[str, ...]:
+    return tuple(
+        str(owned.claim.selector)
+        for owned in (() if receipt is None else receipt.claims)
+        if owned.bundle_id == identifier and owned.claim.kind is Ownership.SUBTREE
     )
 
 
-def summary(store: StateStore, ref: ResourceRef) -> ResourceObservation:
+def snapshot_resource(
+    store: StateStore, ref: ResourceRef, identifier: str, desired: Iterable[str] = ()
+) -> ResourceSnapshot:
+    recovery, receipt = pending_recovery(store, ref), stored_receipt(store, ref)
+    selectors = outermost((*owned_selectors(receipt, identifier), *desired))
+    view = observe_resource(ref, selectors)
+    return ResourceSnapshot(recovery, receipt, view.revision, selectors, view.occupied)
+
+
+def _readable_nodes(root: Path, selector: str) -> tuple[Node, ...]:
+    try:
+        return observe_container(root, (selector,)).revision.nodes
+    except ObservationFailure as error:
+        if error.error.code is ErrorCode.CONCURRENT_CHANGE:
+            raise
+        return ()
+    except (OSError, ValueError):
+        return ()
+
+
+def merged(root: Path, observations: Iterable[tuple[Node, ...]]) -> Revision:
+    nodes: dict[str, Node] = {}
+    for node in chain.from_iterable(observations):
+        if nodes.setdefault(node.path, node) != node:
+            raise failure(
+                ErrorCode.CONCURRENT_CHANGE, "path changed during inspection", root / node.path
+            )
+    return Revision(tuple(nodes[path] for path in sorted(nodes)))
+
+
+def _summary_revision(ref: ResourceRef, receipt: Receipt | None, identifier: str) -> Revision:
+    own = observe_resource(ref, owned_selectors(receipt, identifier)).revision
+    if ref.kind is not ResourceKind.SKILL_CONTAINER or receipt is None:
+        return own
+    others = (
+        _readable_nodes(ref.destination, str(owned.claim.selector))
+        for owned in receipt.claims
+        if owned.bundle_id != identifier and owned.claim.kind is Ownership.SUBTREE
+    )
+    return merged(ref.destination, (own.nodes, *others))
+
+
+def summary(store: StateStore, ref: ResourceRef, identifier: str) -> ResourceObservation:
     recovery = pending_recovery(store, ref)
     receipt = stored_receipt(store, ref)
-    current = observe(ref.destination)
+    current = _summary_revision(ref, receipt, identifier)
     observations = () if receipt is None else claim_observations(receipt, current)
     return ResourceObservation(
         ref.destination,
@@ -245,29 +295,31 @@ def _owned(
     )
 
 
+def leads_to(path: str, selectors: Iterable[str]) -> bool:
+    return any(not path or selector.startswith(path + "/") for selector in selectors)
+
+
 def container_provenance(
-    before: Revision, after: Revision, previous: Receipt | None, claims: list[OwnedClaim]
+    snapshot: ResourceSnapshot, after: Revision, claims: list[OwnedClaim]
 ) -> tuple[Revision, tuple[Node, ...]]:
+    before, previous = snapshot.revision, snapshot.receipt
     existing = {node.path: node for node in before.nodes}
     created = {
         node.path: node
         for node in (() if previous is None else previous.created_directories)
         if existing.get(node.path) == node
+        or (existing and not leads_to(node.path, snapshot.selectors))
     }
     selectors = [str(item.claim.selector) for item in claims]
     nodes = {node.path: node for node in after.nodes}
     for path, node in nodes.items():
-        if (
-            node.data is None
-            and path not in existing
-            and any(not path or selector.startswith(path + "/") for selector in selectors)
-        ):
+        if node.data is None and path not in existing and leads_to(path, selectors):
             created[path] = node
     retained = []
     for path, marker in sorted(created.items(), reverse=True):
-        if any(not path or selector.startswith(path + "/") for selector in selectors):
+        if leads_to(path, selectors):
             retained.append(marker)
-        elif not any(
+        elif path not in snapshot.occupied and not any(
             other != path and (not path or other.startswith(path + "/")) for other in nodes
         ):
             nodes.pop(path, None)
@@ -291,7 +343,12 @@ def plan_resource(
     snapshot: ResourceSnapshot | None = None,
     retire_claims: frozenset[str] | None = None,
 ) -> ResourcePlan:
-    snapshot = snapshot or snapshot_resource(store, ref)
+    snapshot = snapshot or snapshot_resource(
+        store,
+        ref,
+        identifier,
+        (artifact.subtree for artifact in artifacts if artifact.subtree is not None),
+    )
     previous, before = snapshot.receipt, snapshot.revision
     claims = () if previous is None else previous.claims
     provenance = previous.provenance if previous else Receipt(ref, "0" * 32).provenance
@@ -477,7 +534,7 @@ def plan_resource(
     created_directories = previous.created_directories if previous else ()
     edit_claims = retire_claims is None or bool(own or desired)
     if ref.kind is ResourceKind.SKILL_CONTAINER and error is None and edit_claims:
-        after, created_directories = container_provenance(before, after, previous, result)
+        after, created_directories = container_provenance(snapshot, after, result)
     receipt = (
         Receipt(
             ref,
@@ -503,9 +560,10 @@ def plan_resource(
         planned,
         previous,
         receipt,
-        resource_ancestors(ref.destination, directory / "staging"),
+        planned_ancestors(ref, snapshot.selectors, before, directory),
         directory,
         snapshot.recovery,
         required,
         error,
+        snapshot.selectors,
     )

@@ -2,34 +2,51 @@ import Darwin
 import Foundation
 
 extension ResourceTransaction {
-    package static func rollback(_ journal: Journal, store: any StateStore,
+    private struct ObservedMove {
+        let item: ResourceMove
+        let actual: Revision
+        let staged: Revision
+        let backup: Revision
+
+        init(_ item: ResourceMove) throws {
+            self.item = item
+            actual = try NativeObservation.snapshot(item.destination).revision
+            staged = try NativeObservation.snapshot(item.stage).revision
+            backup = try NativeObservation.snapshot(item.vault).revision
+        }
+
+        var restored: Bool {
+            actual == item.before && backup.nodes.isEmpty
+        }
+    }
+
+    package static func rollback(_ journal: JournalRecord, store: any StateStore,
                                  seam: NativeTransactionSeam = .none) throws
     {
-        let destination = journal.resource.destination
         let directory = try transactionDirectory(journal, store: store)
-        let (stagedPath, backupPath) = try TransactionLayout.resources(directory)
-        try layout(directory)
-        try validateAncestors(journal, store: store, directory: directory)
-        let actual = try NativeObservation.snapshot(destination).revision
-        let staged = try NativeObservation.snapshot(stagedPath).revision
-        let backup = try NativeObservation.snapshot(backupPath).revision
-        if !actual.nodes.isEmpty, [journal.before, journal.staged, journal.published].contains(actual),
-           try pathExists(directory)
-        {
-            try requireUnchanged(destination, actual, since: modified(directory))
-        }
-        if actual == journal.before, backup.nodes.isEmpty {
+        try layout(directory, journal: journal)
+        if let container = journal.container, try isRolledBack(container, directory: directory) {
             try seam("rollback")
             try cleanup(journal, store: store, seam: seam)
             return
         }
-        guard staged.nodes.isEmpty || [journal.staged, journal.published].contains(staged) else {
-            throw nativeFailure(.recoveryNeeded, "unexpected staged revision", stagedPath)
+        try validateAncestors(journal, store: store, directory: directory)
+        let observed = try journal.moves(directory).map(ObservedMove.init)
+        if try pathExists(directory) {
+            let boundary = try modified(directory)
+            for move in observed where !move.actual.nodes.isEmpty &&
+                [move.item.before, move.item.staged, move.item.published].contains(move.actual)
+            {
+                try requireUnchanged(move.item.destination, move.actual, since: boundary)
+            }
         }
-        guard backup.nodes.isEmpty || [journal.before, journal.backup].contains(backup) else {
-            throw nativeFailure(.recoveryNeeded, "unexpected backup revision", backupPath)
+        if !observed.allSatisfy(\.restored) {
+            try observed.forEach(requireRestorable)
+            for move in observed where move.item.changed && !move.restored {
+                try requireAncestors(journal, directory: directory)
+                try restore(move, seam: seam)
+            }
         }
-        try restore(journal, actual: actual, staged: staged, backup: backup, directory: directory, seam: seam)
         try seam("rollback")
         try cleanup(journal, store: store, seam: seam)
     }
@@ -70,33 +87,41 @@ extension ResourceTransaction {
         return later(modified) || later(born)
     }
 
-    // swiftlint:disable:next function_parameter_count
-    private static func restore(
-        _ journal: Journal, actual: Revision, staged: Revision, backup: Revision, directory: ResourcePath,
-        seam: NativeTransactionSeam,
-    ) throws {
-        let destination = journal.resource.destination
-        let (stagedPath, backupPath) = try TransactionLayout.resources(directory)
-        if journal.before == journal.staged {
-            try NativeObservation.requireRevision(destination, journal.before)
-        } else if !backup.nodes.isEmpty {
-            if !actual.nodes.isEmpty {
-                guard [journal.published, journal.staged].contains(actual), staged.nodes.isEmpty else {
-                    throw nativeFailure(.recoveryNeeded, "unrecognized published revision", destination)
-                }
-                try NativeTransactionIO.move(destination, to: stagedPath, revision: actual)
-                try seam("rollback-stage")
+    private static func requireRestorable(_ move: ObservedMove) throws {
+        let item = move.item
+        guard move.staged.nodes.isEmpty || [item.staged, item.published].contains(move.staged) else {
+            throw nativeFailure(.recoveryNeeded, "unexpected staged revision", item.stage)
+        }
+        guard move.backup.nodes.isEmpty || [item.before, item.backup].contains(move.backup) else {
+            throw nativeFailure(.recoveryNeeded, "unexpected backup revision", item.vault)
+        }
+        if !item.changed {
+            try NativeObservation.requireRevision(item.destination, item.before)
+        } else if !move.backup.nodes.isEmpty {
+            guard move.actual.nodes.isEmpty ||
+                ([item.published, item.staged].contains(move.actual) && move.staged.nodes.isEmpty)
+            else {
+                throw nativeFailure(.recoveryNeeded, "unrecognized published revision", item.destination)
             }
-            try NativeTransactionIO.move(backupPath, to: destination, revision: backup)
-            try seam("rollback-backup")
-            try NativeObservation.requireRevision(destination, journal.before)
-        } else if actual == journal.before {
-            return
-        } else if journal.before.nodes.isEmpty, actual == journal.published, staged.nodes.isEmpty {
-            try NativeTransactionIO.move(destination, to: stagedPath, revision: actual)
-            try seam("rollback-stage")
         } else {
-            throw nativeFailure(.recoveryNeeded, "cannot restore complete previous revision", destination)
+            guard move.actual == item.before ||
+                (item.before.nodes.isEmpty && move.actual == item.published && move.staged.nodes.isEmpty)
+            else {
+                throw nativeFailure(.recoveryNeeded, "cannot restore complete previous revision", item.destination)
+            }
+        }
+    }
+
+    private static func restore(_ move: ObservedMove, seam: NativeTransactionSeam) throws {
+        let item = move.item
+        if !move.actual.nodes.isEmpty {
+            try NativeTransactionIO.move(item.destination, to: item.stage, revision: move.actual)
+            try seam("rollback-stage")
+        }
+        if !move.backup.nodes.isEmpty {
+            try NativeTransactionIO.move(item.vault, to: item.destination, revision: move.backup)
+            try seam("rollback-backup")
+            try NativeObservation.requireRevision(item.destination, item.before)
         }
     }
 
@@ -105,19 +130,21 @@ extension ResourceTransaction {
         if try pathExists(directory) {
             guard known(preparation, store: store) else { throw unrecognizedDirectory(store) }
             let unrecognized = nativeFailure(.recoveryNeeded, "unrecognized transaction data retained", directory)
-            let (staged, backup) = try TransactionLayout.resources(directory)
-            let retained: Revision
-            let current: Revision
+            let staging = try TransactionLayout.stagingDirectory(directory)
+            let retained: Bool
+            let staged: [(ResourcePath, Revision)]
             do {
                 try layout(directory)
                 try ensurePrivateStorage(directory)
-                retained = try NativeObservation.snapshot(backup).revision
-                current = try NativeObservation.snapshot(staged).revision
+                retained = try !children(TransactionLayout.backupDirectory(directory)).isEmpty
+                staged = try children(staging).map { try ($0.path, NativeObservation.snapshot($0.path).revision) }
             } catch let error as TargetError where error.errno == nil || error.errno == ENOTSUP {
                 throw unrecognized
             }
-            guard retained.nodes.isEmpty else { throw unrecognized }
-            try NativeTransactionIO.destroy(staged, revision: current)
+            guard !retained else { throw unrecognized }
+            for (path, revision) in staged {
+                try NativeTransactionIO.destroy(path, revision: revision)
+            }
             try removeDirectories(directory, ignoringFailures: false)
         }
         try StateRecords.delete(

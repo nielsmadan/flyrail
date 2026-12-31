@@ -24,7 +24,7 @@ private func existingDocument(_ root: NativeTestRoot, _ name: String = "document
     return try NativeAuthority.reference(path, kind: .document)
 }
 
-private func commit(_ plan: ResourcePlan, store: any StateStore) throws -> Journal {
+private func commit(_ plan: ResourcePlan, store: any StateStore) throws -> JournalRecord {
     let journal = try ResourceTransaction.prepare(plan, store: store)
     try ResourceTransaction.publish(journal, store: store)
     try ResourceTransaction.cleanup(journal, store: store)
@@ -94,17 +94,18 @@ func nativeRecoveryRetainsUnknownReplacementAndCommittedForeignEdits() throws {
     let journal = try ResourceTransaction.prepare(
         transactionPlan(ref, store: store, acquisition: .takeover), store: store,
     )
+    let whole = try #require(journal.whole)
     let directory = try ResourceTransaction.transactionDirectory(journal, store: store)
     let (staged, backup) = try TransactionLayout.resources(directory)
-    try NativeTransactionIO.move(ref.destination, to: backup, revision: journal.backup)
-    try NativeTransactionIO.move(staged, to: ref.destination, revision: journal.staged)
+    try NativeTransactionIO.move(ref.destination, to: backup, revision: whole.backup)
+    try NativeTransactionIO.move(staged, to: ref.destination, revision: whole.staged)
     try Data("foreign\n".utf8).write(to: URL(fileURLWithPath: ref.destination.displayString))
     #expect(kernelError { try ResourceTransaction.recover(ref, store: store) } == TargetError(
         code: .recoveryNeeded, message: "unrecognized published revision", path: ref.destination,
     ))
     #expect(try StateRecords.read(
         store, key: StateKey.resource(ref.destination, .journal), as: Journal.self, tag: "Journal",
-    ) == journal)
+    ) == whole)
     #expect(try ResourceAdmission.observe(ref, store: store).revision.data == Data("foreign\n".utf8))
     #expect(try ResourceAdmission.observe(ref, store: store).recoveryPaths == [directory])
     #expect(FileManager.default.contents(atPath: backup.displayString) == Data("original\n".utf8))

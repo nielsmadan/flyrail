@@ -118,7 +118,7 @@ func lockOne(t *testing.T, st store.Store, reference ResourceRef) *resourceLock 
 
 func admitted(t *testing.T, st store.Store, reference ResourceRef) ResourceRef {
 	t.Helper()
-	mustSucceed(t, admit(t.Context(), st, reference))
+	mustSucceed(t, admit(t.Context(), st, reference, nil))
 	return reference
 }
 
@@ -294,8 +294,7 @@ func TestPreparePublishAndCleanupCommitAResourceAndReceipt(t *testing.T) {
 	next := testReceipt(t, reference, '1')
 	plan := testPlan(t, st, reference, mustObserve(t, reference.Destination), fileRevision(t, "generated\n"), nil, next)
 	guard := lockOne(t, st, reference)
-	prepared, failed := prepare(t.Context(), st, plan, guard)
-	mustSucceed(t, failed)
+	prepared := prepareContent(t, st, plan, guard)
 	if !hasRecord(t, st, journalKey(reference)) {
 		t.Fatal("prepare did not record the journal")
 	}
@@ -323,8 +322,7 @@ func TestRecoverRollsBackPreparedChangesAndExactPrefixCleanup(t *testing.T) {
 	before := mustObserve(t, destination)
 	plan := testPlan(t, st, reference, before, fileRevision(t, "after\n"), nil, testReceipt(t, reference, '2'))
 	guard := lockOne(t, st, reference)
-	prepared, failed := prepare(t.Context(), st, plan, guard)
-	mustSucceed(t, failed)
+	prepared := prepareContent(t, st, plan, guard)
 	staged, _ := transactionPaths(plan.transactionDirectory)
 	if !cleanupRevision(mustObserve(t, staged), prepared.staged) {
 		t.Fatal("staged revision is not a cleanup prefix of the journal")
@@ -343,6 +341,13 @@ func preparationBoundary(t *testing.T, directory string) time.Time {
 		t.Fatal(err)
 	}
 	return info.ModTime()
+}
+
+func prepareContent(t *testing.T, st store.Store, plan ResourcePlan, guard *resourceLock) journal {
+	t.Helper()
+	recorded, failed := prepare(t.Context(), st, plan, guard)
+	mustSucceed(t, failed)
+	return recorded.(journal)
 }
 
 func laterThanBoundary(t *testing.T, path, directory string) {
@@ -370,8 +375,7 @@ func preparedReplacement(t *testing.T, st store.Store, destination string) repla
 	putReceipt(t, st, reference, old)
 	plan := testPlan(t, st, reference, mustObserve(t, destination), fileRevision(t, "after\n"), &old, testReceipt(t, reference, '1'))
 	guard := lockOne(t, st, reference)
-	prepared, failed := prepare(t.Context(), st, plan, guard)
-	mustSucceed(t, failed)
+	prepared := prepareContent(t, st, plan, guard)
 	return replacementCase{st: st, reference: reference, old: old, plan: plan, guard: guard, prepared: prepared}
 }
 
@@ -516,8 +520,7 @@ func TestSharedTransactionVectorsDriveGuardedRecovery(t *testing.T) {
 			}
 			plan := testPlan(t, st, reference, before, after, &old, next)
 			guard := lockOne(t, st, reference)
-			prepared, failed := prepare(t.Context(), st, plan, guard)
-			mustSucceed(t, failed)
+			prepared := prepareContent(t, st, plan, guard)
 			staged, backup := transactionPaths(plan.transactionDirectory)
 			observed := func() string { return fixtureRevisionBytes(t, fixtureAt(t, item, "observed", "resource")) }
 			switch name {
@@ -586,21 +589,37 @@ func TestJournalBindsCreatedDirectoriesToStagedPhysicalNodes(t *testing.T) {
 	reference := admitted(t, st, ResourceRef{Destination: authority(t, destination).Destination(), Kind: ResourceSkillContainer})
 	after := must(newRevision([]node{
 		plannedNode(t, "", "", false, 0o755),
-		plannedNode(t, "review", "", false, 0o755),
-		plannedNode(t, "review/SKILL.md", "# Review\n", true, 0o644),
+		plannedNode(t, "namespace", "", false, 0o755),
+		plannedNode(t, "namespace/review", "", false, 0o755),
+		plannedNode(t, "namespace/review/SKILL.md", "# Review\n", true, 0o644),
 	}))
-	marker := after.nodes[1]
-	next := must(newReceipt(reference, strings.Repeat("3", 32), nil, DocumentProvenance{}, []node{marker}, stateSchemaVersion))
+	markers := after.nodes[:2]
+	next := must(newReceipt(reference, strings.Repeat("3", 32), nil, DocumentProvenance{}, markers, stateSchemaVersion))
 	plan := testPlan(t, st, reference, revision{}, after, nil, next)
-	prepared, failed := prepare(t.Context(), st, plan, lockOne(t, st, reference))
+	plan.selectors = []string{"namespace/review"}
+	plan.ancestors, _ = planAncestors(plan)
+	recorded, failed := prepare(t.Context(), st, plan, lockOne(t, st, reference))
 	mustSucceed(t, failed)
-	index := slices.IndexFunc(prepared.staged.nodes, func(item node) bool { return item.path == "review" })
-	physical := prepared.staged.nodes[index]
-	if got := prepared.receipt.createdDirectories; len(got) != 1 || !got[0].equal(physical) {
-		t.Errorf("created directories = %+v, want the staged node %+v", got, physical)
+	prepared := recorded.(subtreeJournal)
+	if got := prepared.receipt.createdDirectories; len(got) != 2 || !slices.EqualFunc(got, prepared.created, node.equal) {
+		t.Fatalf("created directories = %+v, want the staged nodes %+v", got, prepared.created)
 	}
-	if physical.inode == marker.inode {
-		t.Error("the marker kept its planned identity")
+	for index, created := range prepared.created {
+		staged := mustObserve(t, createdDirectoryPath(plan.transactionDirectory, index))
+		if !staged.equal(created.asRoot()) {
+			t.Errorf("created directory %q = %+v, want the staged node %+v", created.path, created, staged.nodes)
+		}
+	}
+}
+
+func TestFailedContainerPreparationDiscardsItsStagedSubtrees(t *testing.T) {
+	t.Parallel()
+	st := &journalRefusingStore{Store: store.NewMemoryStore()}
+	reference, plan := containerPlan(t, st, tempRoot(t), shape{})
+	_, failed := prepare(t.Context(), st, plan, lockOne(t, st, reference))
+	wantCode(t, "prepare", failed, CodeIOError)
+	if exists(t, plan.transactionDirectory) || hasRecord(t, st, preparationKey(reference)) {
+		t.Error("the failed preparation left transaction data")
 	}
 }
 

@@ -97,7 +97,7 @@ def check_state_vectors(root):
 
     vectors = fixture_records()
     tags = Counter(tag for _, _, tag in vectors)
-    assert tags.keys() == {"Receipt", "Journal", "Preparation"} and all(tags.values()), tags
+    assert tags.keys() == {"Receipt", "Journal", "SubtreeJournal", "Preparation"} and all(tags.values()), tags
     for name, raw, tag in vectors:
         vector = prepared(name, raw, root)
         for driver in [PYTHON, RUST, SWIFT]:

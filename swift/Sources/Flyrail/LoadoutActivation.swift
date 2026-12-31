@@ -90,7 +90,8 @@ package enum LoadoutActivation {
         do {
             let evidence = try settledRetirement(record, target: target, resources: resources)
             retained = evidence.retained
-            let states = try LifecyclePlanning.snapshots(resources, excluding: evidence.completed, store: target.store)
+            let states = try LifecyclePlanning.snapshots(resources, excluding: evidence.completed, store: target.store,
+                                                         bundleID: record.index.bundleID)
             _ = try LoadoutRetention.retireable(record.index, target: target, snapshots: states, retained: retained)
             token = try record.activation?.token
             error = nil
@@ -150,7 +151,8 @@ package enum LoadoutActivation {
         _ token: LoadoutActivationToken, record: IndexRecord, target: InstallationTarget, refs: [ResourceRef],
     ) throws -> LifecyclePreview {
         let evidence = try settledRetirement(record, target: target, resources: refs)
-        let states = try LifecyclePlanning.snapshots(refs, excluding: evidence.completed, store: target.store)
+        let states = try LifecyclePlanning.snapshots(refs, excluding: evidence.completed, store: target.store,
+                                                     bundleID: token.bundleID)
         let retiring = try LoadoutRetention.retireable(record.index, target: target, snapshots: states,
                                                        retained: evidence.retained)
         let ids = Dictionary(grouping: retiring, by: \.destination).mapValues { Set($0.map(\.claimID)) }

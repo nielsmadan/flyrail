@@ -423,7 +423,7 @@ attempt per lock). See [lifecycle](lifecycle.md) for the full semantics.
 
 Not bound: `ResourceRef::new` and `ResourceRef::schema_version`, `PlannedChange::new` and `PlanSummary::new` (the crate
 constructs them), `ResourcePlan::ancestors`, `ResourceKind: FromStr`, and the durable state records
-(`Index`, `Receipt`, `Preparation`, `Journal` and their parts) and their codec
+(`Index`, `Receipt`, `Preparation`, `Journal`, `SubtreeJournal` and their parts) and their codec
 `encode`/`decode`, as in Go; `LifecyclePreview::index` and `generation`; and the
 `Eq` derives on results.
 

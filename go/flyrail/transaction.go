@@ -112,7 +112,7 @@ func acquireTransactionLocks(ctx context.Context, st store.Store, indexKey strin
 	if failed != nil {
 		return nil, failed
 	}
-	if failed := locks.admitResources(ctx, nil); failed != nil {
+	if failed := locks.admitResources(ctx, admission{}); failed != nil {
 		_ = locks.Unlock()
 		return nil, failed
 	}
@@ -154,26 +154,43 @@ func (l *transactionLocks) prepareStore() *TargetError {
 	return failed
 }
 
-func (l *transactionLocks) admitResources(ctx context.Context, completed []receipt) *TargetError {
-	l.completed = completed
+type admission struct {
+	identifier string
+	selectors  map[string][]string
+	completed  []receipt
+}
+
+func (l *transactionLocks) admitResources(ctx context.Context, a admission) *TargetError {
+	l.completed = a.completed
 	for _, held := range l.resources {
 		ref := held.reference
-		if slices.ContainsFunc(completed, func(recorded receipt) bool { return resourceRefsEqual(recorded.resource, ref) }) {
+		if slices.ContainsFunc(a.completed, func(recorded receipt) bool { return resourceRefsEqual(recorded.resource, ref) }) {
 			continue
 		}
-		if failed := validateKind(ref); failed != nil {
-			return failed
-		}
-		created, failed := createParents(ref.Destination, l.created)
-		if failed != nil {
-			return failed
-		}
-		l.created = created
-		if failed := admit(ctx, l.store, ref); failed != nil {
+		if failed := l.admitResource(ctx, ref, a); failed != nil {
+			if failed.Errno == 0 && ctx.Err() == nil {
+				_ = finishCommitted(context.WithoutCancel(ctx), l.store, ref)
+			}
 			return failed
 		}
 	}
 	return nil
+}
+
+func (l *transactionLocks) admitResource(ctx context.Context, ref ResourceRef, a admission) *TargetError {
+	if failed := validateKind(ref); failed != nil {
+		return failed
+	}
+	created, failed := createParents(ref.Destination, l.created)
+	if failed != nil {
+		return failed
+	}
+	l.created = created
+	recorded, failed := recordedSelectors(ctx, l.store, ref, a.identifier)
+	if failed != nil {
+		return failed
+	}
+	return admit(ctx, l.store, ref, slices.Concat(recorded, a.selectors[refKey(ref)]))
 }
 
 // Unlock releases the resource locks in reverse order and then the index lock; it is idempotent.
@@ -292,15 +309,15 @@ func executeTransaction(ctx context.Context, locks *transactionLocks, plans []Re
 		ctx = context.WithoutCancel(ctx)
 		if attempt.err == nil {
 			applied = append(applied, plan.resource)
-			if len(inputs) != 0 {
-				changed[plan.resource.Destination] = attempt.journal.published
+			if whole, ok := attempt.journal.(journal); ok && len(inputs) != 0 {
+				changed[plan.resource.Destination] = whole.published
 			}
 			continue
 		}
 		committed := attempt.committed
 		if !committed && attempt.journal != nil {
-			current, failed := currentReceipt(ctx, st, *attempt.journal)
-			committed = failed == nil && current != nil && sameRecord(*current, attempt.journal.receipt)
+			current, failed := readReceipt(ctx, st, plan.resource)
+			committed = failed == nil && current != nil && sameRecord(*current, attempt.journal.intended())
 		}
 		final := attempt.err
 		if attempt.guard != nil {
@@ -334,7 +351,7 @@ func transactionCompletion(pending index) (index, error) {
 }
 
 type resourceAttempt struct {
-	journal   *journal
+	journal   transactionJournal
 	guard     *resourceLock
 	committed bool
 	err       *TargetError
@@ -362,7 +379,7 @@ func applyResource(ctx context.Context, locks *transactionLocks, plan ResourcePl
 		return resourceAttempt{guard: guard, err: failed}
 	}
 	ctx = context.WithoutCancel(ctx)
-	attempt := resourceAttempt{journal: &prepared, guard: guard}
+	attempt := resourceAttempt{journal: prepared, guard: guard}
 	if attempt.err = requireIndex(ctx, st, locks.indexKey, &pending); attempt.err != nil {
 		return attempt
 	}
@@ -376,72 +393,68 @@ func applyResource(ctx context.Context, locks *transactionLocks, plan ResourcePl
 	return attempt
 }
 
-func transactionPaths(directory string) (staged, backup string) {
-	return pathx.Join(directory, "staging", "resource"), pathx.Join(directory, "backup", "resource")
-}
-
 func invalidRecord(err error, path string) *TargetError {
 	return failure(CodeInvalidState, err.Error(), path)
 }
 
 // Ignores cancellation once the preparation exists.
-func prepare(ctx context.Context, st store.Store, plan ResourcePlan, guard *resourceLock) (journal, *TargetError) {
+func prepare(ctx context.Context, st store.Store, plan ResourcePlan, guard *resourceLock) (transactionJournal, *TargetError) {
 	reference := plan.resource
 	destination := reference.Destination
 	if !resourceRefsEqual(guard.reference, reference) {
-		return journal{}, failure(CodeConcurrentChange, "resource lock disagrees", destination)
+		return nil, failure(CodeConcurrentChange, "resource lock disagrees", destination)
 	}
 	directory := plan.transactionDirectory
 	if !recognizedTransactionDirectory(st, destination, plan.receipt.transactionID, directory) {
-		return journal{}, failure(CodeInvalidState, "planned transaction directory is not recognized", "")
+		return nil, failure(CodeInvalidState, "planned transaction directory is not recognized", "")
 	}
-	current, failed := resourceAncestors(destination, pathx.Join(directory, "staging"))
+	current, failed := planAncestors(plan)
 	if failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	if !ancestorsEqual(current, plan.ancestors) {
-		return journal{}, failure(CodeConcurrentChange, "resource ancestor changed", destination)
+		return nil, failure(CodeConcurrentChange, "resource ancestor changed", destination)
 	}
-	if failed := require(destination, plan.before); failed != nil {
-		return journal{}, failed
+	if failed := requireResource(reference, plan.selectors, plan.before); failed != nil {
+		return nil, failed
 	}
 	if plan.requireExisting && len(plan.before.nodes) == 0 {
-		return journal{}, failure(CodeConcurrentChange, "required existing resource disappeared", destination)
+		return nil, failure(CodeConcurrentChange, "required existing resource disappeared", destination)
 	}
 	recorded, failed := readReceipt(ctx, st, reference)
 	if failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	if !sameOptionalReceipt(recorded, plan.previous) {
-		return journal{}, failure(CodeConcurrentChange, "receipt changed during preparation", destination)
+		return nil, failure(CodeConcurrentChange, "receipt changed during preparation", destination)
 	}
 	retained, _, failed := transactionRecords(ctx, st, reference)
 	if failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	if retained != nil {
-		return journal{}, failure(CodeRecoveryNeeded, "transaction record retained", retained.directory)
+		return nil, failure(CodeRecoveryNeeded, "transaction record retained", retained.directory)
 	}
 	prepared, err := newPreparation(reference, plan.receipt.transactionID, directory, stateSchemaVersion)
 	if err != nil {
-		return journal{}, invalidRecord(err, destination)
+		return nil, invalidRecord(err, destination)
 	}
 	if failed := storeFailure(ctx.Err()); failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	if failed := writeRecord(ctx, st, preparationKey(reference), prepared, nil); failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	ctx = context.WithoutCancel(ctx)
 	if failed := inject(ctx, seams.Preparation); failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	if err := sysx.Mkdir(directory, 0o700); err != nil {
 		release(ctx, st, prepared)
 		if errors.Is(err, syscall.EEXIST) {
-			return journal{}, failure(CodeRecoveryNeeded, "unrecognized transaction data retained", directory)
+			return nil, failure(CodeRecoveryNeeded, "unrecognized transaction data retained", directory)
 		}
-		return journal{}, ioFailure(err, directory)
+		return nil, ioFailure(err, directory)
 	}
 	recordedJournal, staged, failed := stage(ctx, st, plan, directory)
 	if failed != nil {
@@ -449,53 +462,164 @@ func prepare(ctx context.Context, st store.Store, plan ResourcePlan, guard *reso
 		if exists, checked := pathExists(directory); checked == nil && !exists {
 			release(ctx, st, prepared)
 		}
-		return journal{}, failed
+		return nil, failed
 	}
 	if failed := inject(ctx, seams.Prepare); failed != nil {
-		return journal{}, failed
+		return nil, failed
 	}
 	return recordedJournal, nil
 }
 
-func stage(ctx context.Context, st store.Store, plan ResourcePlan, directory string) (journal, []revision, *TargetError) {
-	var staged []revision
+type stagedContent struct {
+	path      string
+	revisions []revision
+}
+
+func stage(ctx context.Context, st store.Store, plan ResourcePlan, directory string) (transactionJournal, []stagedContent, *TargetError) {
 	storageAncestors, failed := storage(plan, directory)
 	if failed != nil {
-		return journal{}, staged, failed
+		return nil, nil, failed
 	}
 	if failed := inject(ctx, seams.Directory); failed != nil {
-		return journal{}, staged, failed
+		return nil, nil, failed
 	}
+	stageContent := stageWhole
+	if plan.resource.Kind == ResourceSkillContainer {
+		stageContent = stageSubtrees
+	}
+	recorded, staged, failed := stageContent(ctx, plan, directory, storageAncestors)
+	if failed != nil {
+		return nil, staged, failed
+	}
+	if failed := validateAncestors(ctx, st, recorded, directory, false); failed != nil {
+		return nil, staged, failed
+	}
+	if failed := requireResource(plan.resource, plan.selectors, plan.before); failed != nil {
+		return nil, staged, failed
+	}
+	if failed := touch(directory); failed != nil {
+		return nil, staged, failed
+	}
+	if failed := inject(ctx, seams.Journal); failed != nil {
+		return nil, staged, failed
+	}
+	if failed := writeStored(ctx, st, journalKey(plan.resource), recorded, store.Absent()); failed != nil {
+		return nil, staged, failed
+	}
+	return recorded, staged, nil
+}
+
+func stageWhole(ctx context.Context, plan ResourcePlan, directory string, storageAncestors []ancestor) (transactionJournal, []stagedContent, *TargetError) {
+	selected := plan.before
+	var staged []stagedContent
 	if !plan.after.equal(plan.before) {
 		stagingPath, _ := transactionPaths(directory)
 		written, failed := writeRevision(stagingPath, plan.after)
 		if failed != nil {
-			return journal{}, staged, failed
+			return nil, nil, failed
 		}
 		if failed := inject(ctx, seams.Staged); failed != nil {
-			return journal{}, staged, failed
+			return nil, nil, failed
 		}
-		staged = append(staged, written)
+		selected = written
+		staged = append(staged, stagedContent{path: stagingPath, revisions: []revision{written}})
 	}
-	selected := plan.before
-	if len(staged) > 0 {
-		selected = staged[0]
-	}
-	recorded, failed := journalFor(ctx, st, plan, directory, storageAncestors, selected)
-	if failed != nil {
-		return journal{}, staged, failed
-	}
-	staged = []revision{recorded.staged, recorded.published}
-	if failed := touch(directory); failed != nil {
-		return journal{}, staged, failed
-	}
-	if failed := inject(ctx, seams.Journal); failed != nil {
-		return journal{}, staged, failed
-	}
-	if failed := writeRecord(ctx, st, journalKey(plan.resource), recorded, nil); failed != nil {
-		return journal{}, staged, failed
+	recorded, err := newJournal(journal{
+		resource:  plan.resource,
+		previous:  plan.previous,
+		receipt:   plan.receipt,
+		before:    plan.before,
+		staged:    selected,
+		published: selected,
+		backup:    plan.before,
+		ancestors: storageAncestors,
+	}, stateSchemaVersion)
+	if err != nil {
+		return nil, staged, invalidRecord(err, plan.resource.Destination)
 	}
 	return recorded, staged, nil
+}
+
+func stageSubtrees(ctx context.Context, plan ResourcePlan, directory string, storageAncestors []ancestor) (transactionJournal, []stagedContent, *TargetError) {
+	destination := plan.resource.Destination
+	if failed := checkRevisionBudget(plan.after, destination); failed != nil {
+		return nil, nil, failed
+	}
+	var staged []stagedContent
+	write := func(path string, planned revision) (revision, *TargetError) {
+		written, failed := writeRevision(path, planned)
+		if failed == nil {
+			staged = append(staged, stagedContent{path: path, revisions: []revision{written}})
+		}
+		return written, failed
+	}
+	recorded := subtreeJournal{resource: plan.resource, previous: plan.previous, ancestors: storageAncestors}
+	for _, planned := range missingNodes(plan.after, plan.before, plan.selectors) {
+		written, failed := write(createdDirectoryPath(directory, len(recorded.created)), planned.asRoot())
+		if failed != nil {
+			return nil, staged, failed
+		}
+		created := written.nodes[0]
+		created.path = planned.path
+		recorded.created = append(recorded.created, created)
+	}
+	for index, selector := range plan.selectors {
+		before, err := selectedRevision(plan.before, selector, true)
+		if err != nil {
+			return nil, staged, invalidRecord(err, destination)
+		}
+		after, err := selectedRevision(plan.after, selector, true)
+		if err != nil {
+			return nil, staged, invalidRecord(err, destination)
+		}
+		if !after.equal(before) {
+			var failed *TargetError
+			stagingPath, _ := subtreeTransactionPaths(directory, index)
+			if after, failed = write(stagingPath, after); failed != nil {
+				return nil, staged, failed
+			}
+		}
+		change, err := newSubtreeChange(subtreeChange{path: selector, before: before, staged: after, published: after, backup: before})
+		if err != nil {
+			return nil, staged, invalidRecord(err, destination)
+		}
+		recorded.changes = append(recorded.changes, change)
+	}
+	if len(staged) > 0 {
+		if failed := inject(ctx, seams.Staged); failed != nil {
+			return nil, staged, failed
+		}
+	}
+	recorded.pruned = missingNodes(plan.before, plan.after, plan.selectors)
+	intended, err := receiptWithIdentities(plan.receipt, recorded.created)
+	if err != nil {
+		return nil, staged, invalidRecord(err, destination)
+	}
+	recorded.receipt = intended
+	result, err := newSubtreeJournal(recorded, subtreeJournalSchemaVersion)
+	if err != nil {
+		return nil, staged, invalidRecord(err, destination)
+	}
+	return result, staged, nil
+}
+
+func missingNodes(present, absent revision, selectors []string) []node {
+	known := make(map[string]bool, len(absent.nodes))
+	for _, item := range absent.nodes {
+		known[item.path] = true
+	}
+	return slices.DeleteFunc(slices.Clone(present.nodes), func(item node) bool { return known[item.path] || within(item.path, selectors) })
+}
+
+func receiptWithIdentities(planned receipt, created []node) (receipt, error) {
+	markers := make([]node, 0, len(planned.createdDirectories))
+	for _, marker := range planned.createdDirectories {
+		if index := slices.IndexFunc(created, func(item node) bool { return item.path == marker.path }); index >= 0 {
+			marker = created[index]
+		}
+		markers = append(markers, marker)
+	}
+	return newReceipt(planned.resource, planned.transactionID, planned.claims, planned.provenance, markers, stateSchemaVersion)
 }
 
 func ensurePrivate(path string) *TargetError {
@@ -525,7 +649,7 @@ func storage(plan ResourcePlan, directory string) ([]ancestor, *TargetError) {
 		}
 		expected = append(expected, observed)
 	}
-	storageAncestors, failed := transactionAncestors(destination, directory)
+	storageAncestors, failed := transactionAncestors(destination, directory, plan.subtreePaths()...)
 	if failed != nil {
 		return nil, failed
 	}
@@ -543,41 +667,6 @@ func storage(plan ResourcePlan, directory string) ([]ancestor, *TargetError) {
 	return storageAncestors, nil
 }
 
-func journalFor(ctx context.Context, st store.Store, plan ResourcePlan, directory string, storageAncestors []ancestor, staged revision) (journal, *TargetError) {
-	destination := plan.resource.Destination
-	var markers []node
-	for _, marker := range plan.receipt.createdDirectories {
-		if index := slices.IndexFunc(staged.nodes, func(item node) bool { return item.path == marker.path }); index >= 0 {
-			markers = append(markers, staged.nodes[index])
-		}
-	}
-	planned := plan.receipt
-	intended, err := newReceipt(planned.resource, planned.transactionID, planned.claims, planned.provenance, markers, stateSchemaVersion)
-	if err != nil {
-		return journal{}, invalidRecord(err, destination)
-	}
-	recorded, err := newJournal(journal{
-		resource:  plan.resource,
-		previous:  plan.previous,
-		receipt:   intended,
-		before:    plan.before,
-		staged:    staged,
-		published: staged,
-		backup:    plan.before,
-		ancestors: storageAncestors,
-	}, stateSchemaVersion)
-	if err != nil {
-		return journal{}, invalidRecord(err, destination)
-	}
-	if failed := validateAncestors(ctx, st, recorded, directory); failed != nil {
-		return journal{}, failed
-	}
-	if failed := require(destination, plan.before); failed != nil {
-		return journal{}, failed
-	}
-	return recorded, nil
-}
-
 // The modification time is the preparation boundary recovery compares against.
 func touch(directory string) *TargetError {
 	if err := sysx.TouchNow(directory); err != nil {
@@ -586,49 +675,83 @@ func touch(directory string) *TargetError {
 	return nil
 }
 
-func publish(ctx context.Context, st store.Store, recorded journal) (committed bool, failed *TargetError) {
-	destination := recorded.resource.Destination
+func publish(ctx context.Context, st store.Store, recorded transactionJournal) (committed bool, failed *TargetError) {
 	directory, failed := transactionDirectory(ctx, st, recorded)
 	if failed != nil {
 		return false, failed
 	}
-	staged, backup := transactionPaths(directory)
 	if failed := requireJournal(ctx, st, recorded, directory); failed != nil {
 		return false, failed
 	}
-	if failed := validateAncestors(ctx, st, recorded, directory); failed != nil {
+	if failed := validateAncestors(ctx, st, recorded, directory, false); failed != nil {
 		return false, failed
 	}
-	if failed := require(destination, recorded.before); failed != nil {
-		return false, failed
+	moves := recorded.moves(directory)
+	for _, move := range moves {
+		if failed := require(move.destination, move.before); failed != nil {
+			return false, failed
+		}
 	}
-	if !recorded.before.equal(recorded.staged) {
-		if failed := publishMoves(ctx, recorded, staged, backup); failed != nil {
+	if subtrees, ok := recorded.(subtreeJournal); ok {
+		if failed := publishDirectories(ctx, subtrees, directory); failed != nil {
+			return false, failed
+		}
+	}
+	for index, move := range moves {
+		if !move.changed() {
+			continue
+		}
+		if index > 0 {
+			if failed := inject(ctx, seams.NextMove); failed != nil {
+				return false, failed
+			}
+		}
+		if failed := requireRecordedAncestors(recorded, directory, false); failed != nil {
+			return false, failed
+		}
+		if failed := publishMove(ctx, move); failed != nil {
 			return false, failed
 		}
 	}
 	if failed := inject(ctx, seams.Publish); failed != nil {
 		return false, failed
 	}
-	if failed := validateAncestors(ctx, st, recorded, directory); failed != nil {
+	if failed := validateAncestors(ctx, st, recorded, directory, false); failed != nil {
 		return false, failed
 	}
-	if failed := require(destination, recorded.published); failed != nil {
-		return false, failed
+	for _, move := range moves {
+		if failed := require(move.destination, move.published); failed != nil {
+			return false, failed
+		}
 	}
 	return publishReceipt(ctx, st, recorded)
 }
 
-func publishMoves(ctx context.Context, recorded journal, staged, backup string) *TargetError {
-	destination := recorded.resource.Destination
-	if failed := require(staged, recorded.staged); failed != nil {
+func publishDirectories(ctx context.Context, recorded subtreeJournal, directory string) *TargetError {
+	for index, item := range recorded.created {
+		if failed := requireRecordedAncestors(recorded, directory, false); failed != nil {
+			return failed
+		}
+		staged := createdDirectoryPath(directory, index)
+		if failed := require(staged, item.asRoot()); failed != nil {
+			return failed
+		}
+		if failed := renameExclusive(ctx, staged, nodePath(recorded.resource.Destination, item)); failed != nil {
+			return failed
+		}
+	}
+	return nil
+}
+
+func publishMove(ctx context.Context, move contentMove) *TargetError {
+	if failed := require(move.stage, move.staged); failed != nil {
 		return failed
 	}
-	if len(recorded.before.nodes) > 0 {
+	if len(move.before.nodes) > 0 {
 		if failed := inject(ctx, seams.BackupMove); failed != nil {
 			return failed
 		}
-		if failed := moveRevision(ctx, destination, backup, recorded.backup); failed != nil {
+		if failed := moveRevision(ctx, move.destination, move.vault, move.backup); failed != nil {
 			return failed
 		}
 		for _, boundary := range []string{seams.Backup, seams.Rename} {
@@ -636,25 +759,44 @@ func publishMoves(ctx context.Context, recorded journal, staged, backup string) 
 				return failed
 			}
 		}
-		if failed := require(backup, recorded.backup); failed != nil {
+		if failed := require(move.vault, move.backup); failed != nil {
 			return failed
 		}
 	}
-	if len(recorded.staged.nodes) > 0 {
+	if len(move.staged.nodes) > 0 {
 		for _, boundary := range []string{seams.Staging, seams.Rename} {
 			if failed := inject(ctx, boundary); failed != nil {
 				return failed
 			}
 		}
-		if failed := moveRevision(ctx, staged, destination, recorded.staged); failed != nil {
+		if failed := moveRevision(ctx, move.stage, move.destination, move.staged); failed != nil {
 			return failed
 		}
 	}
-	return require(destination, recorded.published)
+	return require(move.destination, move.published)
 }
 
-func publishReceipt(ctx context.Context, st store.Store, recorded journal) (committed bool, failed *TargetError) {
-	destination := recorded.resource.Destination
+func requirePublished(moves []contentMove) *TargetError {
+	for _, move := range moves {
+		if failed := require(move.stage, revision{}); failed != nil {
+			return failed
+		}
+		if failed := require(move.destination, move.published); failed != nil {
+			return failed
+		}
+		expectedBackup := move.backup
+		if !move.changed() {
+			expectedBackup = revision{}
+		}
+		if failed := require(move.vault, expectedBackup); failed != nil {
+			return failed
+		}
+	}
+	return nil
+}
+
+func publishReceipt(ctx context.Context, st store.Store, recorded transactionJournal) (committed bool, failed *TargetError) {
+	reference := recorded.reference()
 	if failed := inject(ctx, seams.PublishReceipt); failed != nil {
 		return false, failed
 	}
@@ -665,37 +807,26 @@ func publishReceipt(ctx context.Context, st store.Store, recorded journal) (comm
 	if failed := requireJournal(ctx, st, recorded, directory); failed != nil {
 		return false, failed
 	}
-	if failed := layout(directory); failed != nil {
+	if failed := layout(directory, recorded); failed != nil {
 		return false, failed
 	}
-	if failed := validateAncestors(ctx, st, recorded, directory); failed != nil {
+	if failed := validateAncestors(ctx, st, recorded, directory, false); failed != nil {
 		return false, failed
 	}
-	staged, backup := transactionPaths(directory)
-	if failed := require(staged, revision{}); failed != nil {
+	if failed := requirePublished(recorded.moves(directory)); failed != nil {
 		return false, failed
 	}
-	if failed := require(destination, recorded.published); failed != nil {
-		return false, failed
-	}
-	expectedBackup := recorded.backup
-	if recorded.before.equal(recorded.staged) {
-		expectedBackup = revision{}
-	}
-	if failed := require(backup, expectedBackup); failed != nil {
-		return false, failed
-	}
-	current, failed := currentReceipt(ctx, st, recorded)
+	current, failed := readReceipt(ctx, st, reference)
 	if failed != nil {
 		return false, failed
 	}
-	if !sameOptionalReceipt(current, recorded.previous) {
-		return false, failure(CodeConcurrentChange, "receipt changed before commit", destination)
+	if !sameOptionalReceipt(current, recorded.prior()) {
+		return false, failure(CodeConcurrentChange, "receipt changed before commit", reference.Destination)
 	}
 	if failed := inject(ctx, seams.Receipt); failed != nil {
 		return false, failed
 	}
-	if failed := writeRecord(ctx, st, receiptKey(recorded.resource), recorded.receipt, recorded.previous); failed != nil {
+	if failed := writeRecord(ctx, st, receiptKey(reference), recorded.intended(), recorded.prior()); failed != nil {
 		return false, failed
 	}
 	for _, boundary := range []string{seams.ReceiptReread, seams.ReceiptCommitted} {

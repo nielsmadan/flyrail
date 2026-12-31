@@ -181,3 +181,12 @@ func storedReceipt(_ destination: ResourcePath, store: any StateStore) throws ->
 func storeContents(_ store: any StateStore) throws -> [String: Data?] {
     try Dictionary(uniqueKeysWithValues: store.keys(prefix: "").map { try ($0, store.read($0)) })
 }
+
+extension JournalRecord {
+    var whole: Journal? {
+        if case let .resource(journal) = self {
+            return journal
+        }
+        return nil
+    }
+}

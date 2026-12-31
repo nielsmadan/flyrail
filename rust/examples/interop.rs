@@ -13,9 +13,9 @@ use flyrail::{
     FileContent, FileMode, HookRuntime, Index, InstallationObservation, InstallationResult,
     InstallationTarget, InstructionArtifact, Journal, LoadoutIndex, Platform, Preparation, Receipt,
     RenderContext, RenderedArtifact, RenderedBundle, ResourceAuthority, ResourceKind, ResourceRef,
-    SectionContent, StateStore, Target, TargetError, admit, decode, encode, inspect_installation,
-    interop_resource_lock, recover_installation, remove, render, set_interop_test_barrier,
-    set_interop_test_fault, sync,
+    SectionContent, StateStore, SubtreeJournal, Target, TargetError, admit, decode, encode,
+    inspect_installation, interop_resource_lock, recover_installation, remove, render,
+    set_interop_test_barrier, set_interop_test_fault, sync,
 };
 use serde_json::{Value, json};
 
@@ -463,6 +463,10 @@ fn canonical_record(state_type: &str, input: &[u8]) -> Result<Vec<u8>, String> {
         }
         "Journal" => Ok(encode(
             &decode::<Journal>(input).map_err(|error| format!("decode Journal: {error}"))?,
+        )),
+        "SubtreeJournal" => Ok(encode(
+            &decode::<SubtreeJournal>(input)
+                .map_err(|error| format!("decode SubtreeJournal: {error}"))?,
         )),
         "Preparation" => Ok(encode(
             &decode::<Preparation>(input)

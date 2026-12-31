@@ -21,7 +21,7 @@ type optionSet struct {
 var writeOptions = optionSet{
 	values: []string{
 		"--state", "--bundle-id", "--lock-timeout", "--destination", "--source", "--agent", "--node",
-		"--version", "--payload", "--large", "--section", "--mode", "--kind", "--acquisition",
+		"--version", "--payload", "--large", "--section", "--mode", "--kind", "--subtrees", "--acquisition",
 		"--barrier-phase", "--barrier-ready", "--barrier-release", "--barrier-timeout",
 	},
 	flags: []string{"--replace-modified", "--fail-index-completion"},

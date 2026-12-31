@@ -3,6 +3,7 @@ use crate::json::Json;
 use crate::validation::{portable_path_key, validate_relative_path};
 use crate::values::{ValueError, semantic_record, value_from_json};
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -671,6 +672,68 @@ pub(crate) fn management_name(name: &str) -> bool {
     folded.starts_with(".flyrail-") && folded.ends_with(".txn")
 }
 
+fn existing_metadata(path: &Path) -> Result<Option<std::fs::Metadata>, AuthorityError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            check_safe(&metadata, path)?;
+            Ok(Some(metadata))
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(io_destination(&error, Some(path))),
+    }
+}
+
+pub(crate) fn subtree_transaction_entries(
+    root: &Path,
+    subtrees: &[String],
+) -> Result<Vec<PathBuf>, AuthorityError> {
+    let selected = subtrees
+        .iter()
+        .map(|subtree| root.join(subtree))
+        .collect::<Vec<_>>();
+    let directories = std::iter::once(root)
+        .chain(
+            selected
+                .iter()
+                .flat_map(|path| path.ancestors().skip(1))
+                .filter(|parent| parent.starts_with(root)),
+        )
+        .collect::<BTreeSet<_>>();
+    let mut entries = Vec::new();
+    for directory in directories {
+        let Some(metadata) = existing_metadata(directory)? else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            return Err(unsafe_destination(
+                "skill container path must be a directory",
+                directory,
+            ));
+        }
+        for entry in
+            std::fs::read_dir(directory).map_err(|error| io_destination(&error, Some(directory)))?
+        {
+            let entry = entry.map_err(|error| io_destination(&error, Some(directory)))?;
+            if management_name(&entry.file_name().to_string_lossy()) {
+                entries.push(entry.path());
+            }
+        }
+    }
+    for path in &selected {
+        if existing_metadata(path)?.is_some_and(|metadata| metadata.is_dir()) {
+            entries.extend(transaction_entries(path)?);
+        }
+    }
+    Ok(entries)
+}
+
 pub(crate) fn transaction_entries(destination: &Path) -> Result<Vec<PathBuf>, AuthorityError> {
     let mut entries = Vec::new();
     let mut pending: Vec<PathBuf> = vec![destination.to_path_buf()];
@@ -931,7 +994,7 @@ mod tests {
         authority: &ResourceAuthority,
         whole_tree: bool,
     ) -> Result<Vec<PathBuf>, crate::observations::TargetError> {
-        crate::state::hierarchy_conflicts(store, authority, whole_tree)
+        crate::state::hierarchy_conflicts(store, authority, whole_tree, None)
     }
 
     #[test]

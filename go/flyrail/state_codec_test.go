@@ -57,6 +57,7 @@ var stateTypeNames = []string{
 	"Claim", "DocumentSchema", "Key", "Member", "SectionBoundaries", "Selector", "ArrayPosition",
 	"CreatedContainer", "DocumentProvenance", "OwnedSelection", "SelectionSnapshot", "Ancestor", "Node",
 	"Revision", "ResourceRef", "OwnedClaim", "Receipt", "Generation", "Index", "Journal", "Preparation",
+	"SubtreeChange", "SubtreeJournal",
 }
 
 func decodeAs(typeName string, data []byte) ([]byte, error) {
@@ -103,6 +104,10 @@ func decodeAs(typeName string, data []byte) ([]byte, error) {
 		return roundTrip(data, loadoutIndexFromState)
 	case "Journal":
 		return roundTrip(data, journalFromState)
+	case "SubtreeChange":
+		return roundTrip(data, subtreeChangeFromState)
+	case "SubtreeJournal":
+		return roundTrip(data, subtreeJournalFromState)
 	case "Preparation":
 		return roundTrip(data, preparationFromState)
 	}
@@ -119,8 +124,8 @@ func decodeOutcome(typeName string, data []byte) string {
 
 func TestStateVectorsRoundTripByteIdentically(t *testing.T) {
 	vectors := stateVectors(t)
-	if len(vectors) != 31 {
-		t.Fatalf("found %d state vectors, want 31", len(vectors))
+	if len(vectors) != 34 {
+		t.Fatalf("found %d state vectors, want 34", len(vectors))
 	}
 	for _, vector := range vectors {
 		encoded, err := decodeAs(vector.typeName, vector.data)

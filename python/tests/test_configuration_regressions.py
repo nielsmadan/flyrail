@@ -134,7 +134,7 @@ def test_approved_ancestor_evidence_survives_resource_preparation(
     plan = preview(bundle(), rendered(path), target)
     original_prepare = tx.prepare
 
-    def prepare(store: StateStore, resource_plan: ResourcePlan) -> tx.Journal:
+    def prepare(store: StateStore, resource_plan: ResourcePlan) -> tx.AnyJournal:
         project.chmod(0o700)
         return original_prepare(store, resource_plan)
 

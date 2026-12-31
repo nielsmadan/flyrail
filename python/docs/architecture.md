@@ -21,7 +21,9 @@ physical document/tree/skill container has one authority, lock, receipt and
 journal across all owners, held in the application's `StateStore` rather than
 beside the resource. A logical installation index, held in the same store, is
 membership bookkeeping, not another source of ownership. This permits
-independent applications to own disjoint sections or keys in one document.
+independent applications to own disjoint sections or keys in one document. A skill
+container's transaction moves only the selected skills, so its other content needs
+no validation.
 
 Each contender registers its permanent boundary before validating ancestor and
 descendant boundaries. Incompatible concurrent parent/child admissions can both

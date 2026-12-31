@@ -73,7 +73,7 @@ package enum NativeTransactionExecution {
                 try results.append(ResourceResult(resource: plan.resource, status: .unchanged))
                 continue
             }
-            var journal: Journal?
+            var journal: JournalRecord?
             var guarded = false
             var committed = false
             do {
@@ -98,8 +98,8 @@ package enum NativeTransactionExecution {
                 }
                 try ResourceTransaction.publish(prepared, store: store, seam: seam) { committed = true }
                 try ResourceTransaction.cleanup(prepared, store: store, seam: seam)
-                if !preview.loadoutReads.isEmpty {
-                    changed[plan.resource.destination] = prepared.published
+                if case let .resource(whole) = prepared, !preview.loadoutReads.isEmpty {
+                    changed[plan.resource.destination] = whole.published
                 }
             } catch let crash as NativeSimulatedCrash {
                 throw crash

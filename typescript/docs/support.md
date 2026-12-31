@@ -134,7 +134,9 @@ The conformance suite consumes every `spec/fixtures/*.json` file except
 interop drivers. `differential.tsv` is likewise driver-only. The TypeScript
 package ships no interop driver, so neither applies; cross-language behaviour
 is checked against the Rust and Python drivers instead
-([development](development.md#interop)).
+([development](development.md#interop)). Of `containers.json` it runs the
+`lifecycles` and `records`; the recovery and preparation cases need the engine's
+internals and run in the Rust engine suite.
 
 ## Deferred
 

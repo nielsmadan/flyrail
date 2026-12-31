@@ -163,3 +163,38 @@ func aPartialCleanupRetainsThePreparationUntilTheNextRecover(_ directoryStore: B
 private func names(_ root: NativeTestRoot) throws -> [String] {
     try FileManager.default.contentsOfDirectory(atPath: root.url.path)
 }
+
+@Test
+func aFailedContainerJournalWriteLeavesNoTransactionData() throws {
+    let root = try NativeTestRoot()
+    defer { try? root.cleanup() }
+    let (store, target) = try faultTarget(root, directory: true)
+    let skills = try root.child("skills")
+    let bundle = try lifecycleSkills()
+    let rendered = try SkillInspection.render(bundle, root: skills)
+    store.arm(.write, suffix: "/journal", outcome: .failure(.io(message: "no space", path: nil, errno: ENOSPC)))
+    let result = try sync(bundle: bundle, rendered: rendered, target: target)
+    #expect(result.error?.code == .ioError)
+    #expect(result.error?.errno == ENOSPC)
+    #expect(!FileManager.default.fileExists(atPath: skills.displayString))
+    #expect(try transactionRecordKeys(store).isEmpty)
+    let staging = try #require(store.stagingDirectory)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: staging.displayString).isEmpty)
+}
+
+@Test
+func aFailedContainerPreparationDiscardsItsStagedSkill() throws {
+    let root = try NativeTestRoot()
+    defer { try? root.cleanup() }
+    let (store, target) = try faultTarget(root, directory: true)
+    _ = try installed(root, target: target)
+    let skills = try root.child("skills")
+    let bundle = try lifecycleSkills()
+    let planned = try preview(bundle: bundle, rendered: SkillInspection.render(bundle, root: skills), target: target)
+    let plan = try #require(planned.resources.first { $0.resource.kind == .skillContainer })
+    store.arm(.write, suffix: "/journal", outcome: .failure(.io(message: "no space", path: nil, errno: ENOSPC)))
+    let error = #expect(throws: TargetError.self) { try ResourceTransaction.prepare(plan, store: store) }
+    #expect(error?.errno == ENOSPC)
+    #expect(try transactionRecordKeys(store).isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: plan.transactionDirectory.displayString))
+}

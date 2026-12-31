@@ -22,6 +22,8 @@ type shape struct {
 	tree    bool
 	replace bool
 	adopt   bool
+	skills  bool
+	remove  bool
 }
 
 var transactionShapes = []shape{
@@ -29,6 +31,9 @@ var transactionShapes = []shape{
 	{name: "create-document"},
 	{name: "replace-tree", tree: true, replace: true},
 	{name: "create-tree", tree: true},
+	{name: "replace-skills", skills: true, replace: true},
+	{name: "create-skills", skills: true},
+	{name: "remove-skills", skills: true, remove: true},
 	{name: "adopt-document", adopt: true},
 }
 
@@ -48,8 +53,58 @@ func shapeReference(t *testing.T, s shape, root string) ResourceRef {
 	return documentRef(t, filepath.Join(root, "AGENTS.md"))
 }
 
+func containerRevision(t *testing.T, text string) revision {
+	t.Helper()
+	return must(newRevision([]node{
+		plannedNode(t, "", "", false, 0o755),
+		plannedNode(t, "alpha", "", false, 0o755),
+		plannedNode(t, "alpha/SKILL.md", text, true, 0o644),
+		plannedNode(t, "team", "", false, 0o755),
+		plannedNode(t, "team/beta", "", false, 0o755),
+		plannedNode(t, "team/beta/SKILL.md", text, true, 0o644),
+	}))
+}
+
+func containerPlan(t *testing.T, st store.Store, root string, s shape) (ResourceRef, ResourcePlan) {
+	t.Helper()
+	destination := authority(t, filepath.Join(root, "skills")).Destination()
+	reference := admitted(t, st, ResourceRef{Destination: destination, Kind: ResourceSkillContainer})
+	selectors := []string{"alpha", "team/beta"}
+	var previous *receipt
+	if s.replace || s.remove {
+		_, failed := writeRevision(destination, containerRevision(t, "one\n"))
+		mustSucceed(t, failed)
+		old := testReceipt(t, reference, '0')
+		putReceipt(t, st, reference, old)
+		previous = &old
+	}
+	if s.replace {
+		plant(t, destination, map[string]any{"dangling": map[string]any{"link": "missing"}, "other/SKILL.md": "other"})
+	}
+	view, failed := observeContainer(destination, selectors)
+	mustSucceed(t, failed)
+	after := revision{}
+	switch {
+	case s.replace:
+		nodes := slices.DeleteFunc(slices.Clone(view.revision.nodes), func(item node) bool { return within(item.path, selectors) })
+		nodes = append(nodes, slices.DeleteFunc(containerRevision(t, "two\n").nodes, func(item node) bool { return !within(item.path, selectors) })...)
+		slices.SortFunc(nodes, func(a, b node) int { return strings.Compare(a.path, b.path) })
+		after = must(newRevision(nodes))
+	case !s.remove:
+		after = containerRevision(t, "two\n")
+	}
+	plan := testPlan(t, st, reference, view.revision, after, previous, testReceipt(t, reference, '1'))
+	plan.selectors = selectors
+	plan.ancestors, failed = planAncestors(plan)
+	mustSucceed(t, failed)
+	return reference, plan
+}
+
 func shapedPlan(t *testing.T, st store.Store, root string, s shape) (ResourceRef, ResourcePlan) {
 	t.Helper()
+	if s.skills {
+		return containerPlan(t, st, root, s)
+	}
 	reference := admitted(t, st, shapeReference(t, s, root))
 	var previous *receipt
 	switch {
@@ -107,7 +162,9 @@ func committedAfter(labels []string, label string) bool {
 
 func assertConverged(t *testing.T, st store.Store, plan ResourcePlan, committed bool) {
 	t.Helper()
-	current := mustObserve(t, plan.resource.Destination)
+	view, failed := observeResource(plan.resource, plan.selectors)
+	mustSucceed(t, failed)
+	current := view.revision
 	switch {
 	case committed && !slices.Equal(intendedNodes(current), intendedNodes(plan.after)):
 		t.Errorf("destination %+v is not the published revision", intendedNodes(current))
@@ -225,8 +282,9 @@ func TestRepeatedInterruptionOfRecoveryConverges(t *testing.T) {
 		{seams.ReceiptCommitted, true},
 		{"unlink in backup", true},
 		{"unlink in resource", true},
+		{"unlink in subtree-0", true},
 	}
-	for _, s := range transactionShapes[:4] {
+	for _, s := range transactionShapes[:7] {
 		labels := cleanRun(t, s)
 		for _, start := range starts {
 			if !slices.Contains(labels, start.label) {

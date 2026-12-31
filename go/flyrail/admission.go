@@ -30,18 +30,30 @@ func readRecord[T stateRecord](ctx context.Context, st store.Store, key, tag str
 	if !present {
 		return value, false, nil
 	}
-	value, err = decodeMetadata(data, tag, from)
+	value, failed = decodeStored(st, key, data, tag, from)
+	return value, failed == nil, failed
+}
+
+func decodeStored[T stateRecord](st store.Store, key string, data []byte, tag string, from func(jsonx.Value) (T, error)) (value T, failed *TargetError) {
+	raw, err := parseState(data)
+	return decodeStoredState(st, key, data, raw, err, tag, from)
+}
+
+func decodeStoredState[T stateRecord](st store.Store, key string, data []byte, raw jsonx.Value, err error, tag string, from func(jsonx.Value) (T, error)) (value T, failed *TargetError) {
+	if err == nil {
+		value, err = decodeParsedMetadata(raw, tag, from)
+	}
 	if err != nil {
 		message := err.Error()
 		if message == "metadata record has the wrong type" {
 			message = "record has the wrong type"
 		}
-		return value, false, stateFailure(st, CodeInvalidState, key+": "+message)
+		return value, stateFailure(st, CodeInvalidState, key+": "+message)
 	}
 	if string(encodeRecord(value)) != string(data) {
-		return value, false, stateFailure(st, CodeInvalidState, key+": record is not canonical")
+		return value, stateFailure(st, CodeInvalidState, key+": record is not canonical")
 	}
-	return value, true, nil
+	return value, nil
 }
 
 func readInstallationIndex(ctx context.Context, st store.Store, key string, loadout bool) (*index, *TargetError) {
@@ -90,7 +102,7 @@ func readInstallationIndex(ctx context.Context, st store.Store, key string, load
 
 // Pointer types are excluded so absence is only ever a nil *T.
 type storedRecord interface {
-	ResourceRef | receipt | index | journal | preparation
+	ResourceRef | receipt | index | journal | subtreeJournal | preparation
 	stateRecord
 }
 
@@ -100,6 +112,10 @@ func writeRecord[T storedRecord](ctx context.Context, st store.Store, key string
 	if expected != nil {
 		condition = store.Equal(encodeRecord(*expected))
 	}
+	return writeStored(ctx, st, key, value, condition)
+}
+
+func writeStored(ctx context.Context, st store.Store, key string, value stateRecord, condition store.Expected) *TargetError {
 	written, err := st.Write(ctx, key, encodeRecord(value), condition)
 	if err != nil {
 		return storeFailure(err)
@@ -110,7 +126,7 @@ func writeRecord[T storedRecord](ctx context.Context, st store.Store, key string
 	return nil
 }
 
-func deleteRecord[T storedRecord](ctx context.Context, st store.Store, key string, expected T) *TargetError {
+func deleteRecord(ctx context.Context, st store.Store, key string, expected stateRecord) *TargetError {
 	deleted, err := st.Delete(ctx, key, encodeRecord(expected))
 	if err != nil {
 		return storeFailure(err)
@@ -144,7 +160,20 @@ func authorityChecked(ctx context.Context, reference ResourceRef) (ResourceAutho
 	return authority, nil
 }
 
+func fences(ctx context.Context, st store.Store, authority ResourceAuthority, kind ResourceKind, selectors []string) ([]string, *TargetError) {
+	if kind != ResourceSkillContainer {
+		return hierarchyConflicts(ctx, st, authority, kind == ResourceTree)
+	}
+	return resourceConflicts(ctx, st, authority, true, func(destination string) ([]string, error) {
+		return native.SubtreeTransactionEntries(destination, outermost(selectors))
+	})
+}
+
 func hierarchyConflicts(ctx context.Context, st store.Store, authority ResourceAuthority, wholeTree bool) ([]string, *TargetError) {
+	return resourceConflicts(ctx, st, authority, wholeTree, native.TransactionEntries)
+}
+
+func resourceConflicts(ctx context.Context, st store.Store, authority ResourceAuthority, wholeTree bool, transactionEntries func(string) ([]string, error)) ([]string, *TargetError) {
 	destination := authority.destination
 	var conflicts []string
 	for _, parent := range parentPaths(destination) {
@@ -177,7 +206,7 @@ func hierarchyConflicts(ctx context.Context, st store.Store, authority ResourceA
 			}
 		}
 		if _, err := sysx.StatMetadata(destination); err == nil {
-			entries, err := native.TransactionEntries(destination)
+			entries, err := transactionEntries(destination)
 			if err != nil {
 				return nil, nativeFailure(err)
 			}
@@ -189,7 +218,7 @@ func hierarchyConflicts(ctx context.Context, st store.Store, authority ResourceA
 }
 
 // The caller holds the resource lock.
-func admit(ctx context.Context, st store.Store, reference ResourceRef) *TargetError {
+func admit(ctx context.Context, st store.Store, reference ResourceRef, selectors []string) *TargetError {
 	if _, err := newResourceRef(reference.Destination, reference.Kind, stateSchemaVersion); err != nil {
 		return failure(CodeInvalidState, err.Error(), reference.Destination)
 	}
@@ -215,7 +244,7 @@ func admit(ctx context.Context, st store.Store, reference ResourceRef) *TargetEr
 	if failed := validateKind(reference); failed != nil {
 		return failed
 	}
-	conflicts, failed := hierarchyConflicts(ctx, st, authority, reference.Kind != ResourceDocument)
+	conflicts, failed := fences(ctx, st, authority, reference.Kind, selectors)
 	if failed != nil {
 		return failed
 	}

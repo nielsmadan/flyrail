@@ -13,6 +13,7 @@ from flyrail import ResourceAuthority, ResourceKind, ResourceRef
 from flyrail._codec import decode, encode
 from flyrail._lifecycle import error_detail
 from flyrail._resource_io import ancestors, observe
+from flyrail._resource_transaction import SubtreeJournal
 from flyrail._security import security
 from flyrail._state import resource_key
 
@@ -320,6 +321,84 @@ def transaction_parity(base):
     return count
 
 
+def skill_source(source, version):
+    skills = {name: f"---\nname: {name}\ndescription: Version {version}\n---\n" for name in ["alpha", "beta"]}
+    for name, text in skills.items():
+        (source / name).mkdir(parents=True, exist_ok=True)
+        (source / name / "SKILL.md").write_text(text)
+    (source / "flyrail.json").write_text(json.dumps({
+        "schema_version": 1, "id": "team", "version": version,
+        "skills": [{"name": name, "path": name} for name in skills],
+    }))
+    return {f"{name}/SKILL.md": text.encode() for name, text in skills.items()}
+
+
+def container_entries(container):
+    return {
+        str(path.relative_to(container)): os.readlink(path) if path.is_symlink() else path.read_bytes()
+        for path in container.rglob("*") if path.is_symlink() or path.is_file()
+    }
+
+
+def container_recovery(root, writer, reader, phase, update):
+    app, other = (Application(driver, root, root / "state") for driver in [writer, reader])
+    project, source = root / "project", root / "source"
+    project.mkdir()
+    arguments = ["--source", source, "--agent", "codex"]
+    container = project / ".agents/skills"
+    before = {}
+    if update:
+        before = skill_source(source, "1") | {"dangling": "missing"}
+        result, value = app.write("write", project, *arguments)
+        assert result.returncode == 0 and value["status"] == "applied", (result, value)
+        (container / "dangling").symlink_to("missing")
+    after = skill_source(source, "2") | ({"dangling": "missing"} if update else {})
+    ready = root / "ready"
+    process = subprocess.Popen(
+        app.command("write", "--destination", project, *arguments, "--barrier-phase", phase,
+                    "--barrier-ready", ready, "--barrier-release", root / "release"),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV, cwd=ROOT,
+    )
+    try:
+        wait_for(ready, process)
+    finally:
+        kill(process)
+    journal = decode(app.records()[resource_key(container, "journal")])
+    assert isinstance(journal, SubtreeJournal), journal
+    assert [change.path for change in journal.changes] == ["alpha", "beta"], journal
+    result, value = other.target_command("recover")
+    assert result.returncode == 0 and value["status"] == "applied" and value["error"] is None, (result, value)
+    assert container_entries(container) == (after if phase == "receipt-committed" else before), phase
+    assert container.exists() == (update or phase == "receipt-committed"), phase
+    assert not [key for key in other.records() if key.endswith(("/journal", "/preparation"))]
+    result, value = other.write("write", project, *arguments)
+    assert result.returncode == 0 and value["error"] is None, (result, value)
+    assert container_entries(container) == after
+    result, value = app.target_command("inspect")
+    assert result.returncode == 0 and value["is_current"], (result, value)
+
+
+def container_recovery_parity(base):
+    count = 0
+    for writer, reader, phases in [
+        (SWIFT, PYTHON, ["prepare", "publish", "receipt-committed"]),
+        (PYTHON, SWIFT, ["prepare", "receipt-committed"]),
+        (RUST, PYTHON, ["prepare", "receipt-committed"]),
+        (PYTHON, RUST, ["prepare", "receipt-committed"]),
+    ]:
+        for phase, update in itertools.product(phases, [False, True]):
+            case = base / "case"
+            case.mkdir()
+            try:
+                container_recovery(case, writer, reader, phase, update)
+            except AssertionError as error:
+                raise AssertionError(f"{driver_name(writer)} to {driver_name(reader)}, {phase}, {update}: {error}") from error
+            finally:
+                shutil.rmtree(case)
+            count += 1
+    return count
+
+
 def descriptor_budget_parity(root):
     tree = root / "tree"
     tree.mkdir()
@@ -424,6 +503,9 @@ def main():
         transactions = base / "transactions"
         transactions.mkdir()
         transaction_count = transaction_parity(transactions)
+        containers = base / "containers"
+        containers.mkdir()
+        container_count = container_recovery_parity(containers)
         descriptors = base / "descriptors"
         descriptors.mkdir()
         descriptor_budget_parity(descriptors)
@@ -433,6 +515,7 @@ def main():
     print(f"Native interop: {len(ORDERINGS)} admission orderings with equal store records across 3 languages, "
           f"{aliases} alias lock and 3 store lock contention checks, observation/security parity, "
           f"{count} fixture revisions, {transaction_count} interrupted transactions, "
+          f"{container_count} skill containers recovered by the other language, "
           "low-descriptor success/failure release, exact Python diagnostics from 3 languages passed")
 
 

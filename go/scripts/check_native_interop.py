@@ -42,6 +42,7 @@ from flyrail._state import resource_key
 MACOS = sys.platform == "darwin"
 ORDERINGS = ["tree-first", "child-first", "both-reserved"]
 TREE_WRITER = [sys.executable, "-B", str(Path(__file__).resolve()), "tree-writer"]
+CONTAINER_WRITER = [sys.executable, "-B", str(Path(__file__).resolve()), "container-writer"]
 XATTR_NAME = "flyrail.interop-security" if MACOS else "user.flyrail-interop-security"
 DIAGNOSTIC_XATTR = "flyrail.diagnostic-test" if MACOS else "user.flyrail-diagnostic-test"
 
@@ -344,6 +345,105 @@ def tree_writer():
     return interop_driver.main()
 
 
+def container_writer():
+    use_python_paths("python/scripts")
+    import interop_driver
+    from flyrail import BundleEntry, Family, RenderedArtifact, RenderedBundle, TreeContent, _resource_transaction
+
+    del sys.argv[1]
+    subtrees = []
+    if "--subtrees" in sys.argv:
+        index = sys.argv.index("--subtrees")
+        subtrees = sys.argv[index + 1].split(",")
+        del sys.argv[index:index + 2]
+    if "publish" in sys.argv:
+        # Stops after the last move: the driver's own barrier waits once publish returns.
+        sys.argv[sys.argv.index("publish")] = "receipt-committed"
+        _resource_transaction.publish_receipt = lambda store, journal: None
+
+    def rendered(arguments):
+        content = TreeContent([BundleEntry("SKILL.md", interop_driver.payload(arguments))])
+        return RenderedBundle([
+            RenderedArtifact(subtree.replace("/", "-"), Family.SKILLS, Path(arguments.destination), content,
+                             subtree=subtree)
+            for subtree in subtrees
+        ])
+
+    interop_driver.rendered = rendered
+    return interop_driver.main()
+
+
+def container_tree(root):
+    return {
+        path.relative_to(root).as_posix(): os.readlink(path) if path.is_symlink() else
+        path.read_text() if path.is_file() else None
+        for path in root.rglob("*")
+    } if root.exists() else None
+
+
+def interrupted_container(root, first_driver, second_driver, operation, phase):
+    first, second = (Application(driver, root, root / "state") for driver in (first_driver, second_driver))
+    destination = root / "skills"
+    old, new = ["--subtrees", "alpha,nested/beta", "--payload", "before"], [
+        "--subtrees", "alpha,other/gamma", "--payload", "after", "--version", "2"]
+    installed = {"alpha": None, "alpha/SKILL.md": "after",
+                 "other": None, "other/gamma": None, "other/gamma/SKILL.md": "after"}
+    neighbors = {}
+    if operation == "update":
+        (destination / "neighbor").mkdir(parents=True)
+        (destination / "neighbor/SKILL.md").write_text("neighbor")
+        (destination / "neighbor/link").symlink_to("missing")
+        neighbors = container_tree(destination)
+        result, value = first.write("write", destination, *old)
+        assert result.returncode == 0 and value["status"] == "applied", (result, value)
+    before = container_tree(destination)
+    ready = root / "ready"
+    process = subprocess.Popen(
+        first.command("write", "--destination", destination, *new, "--barrier-phase", phase,
+                      "--barrier-ready", ready, "--barrier-release", root / "release"),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV, cwd=ROOT,
+    )
+    try:
+        wait_for(ready, process)
+    finally:
+        kill(process)
+    key = resource_key(reference(destination, "skill-container").destination, "journal")
+    journal = decode(second.records()[key])
+    assert type(journal).__name__ == "SubtreeJournal", journal
+    assert [change.path for change in journal.changes] == (
+        ["alpha", "other/gamma"] if operation == "install" else ["alpha", "nested/beta", "other/gamma"]), journal
+    result, value = second.target_command("recover")
+    assert result.returncode == 0 and value["status"] == "applied" and value["error"] is None, (result, value)
+    records = second.records()
+    assert key not in records and key.removesuffix("journal") + "preparation" not in records, sorted(records)
+    assert not any((root / "state/staging").iterdir()), "transaction data left"
+    expected = neighbors | installed if phase == "receipt-committed" else before
+    assert container_tree(destination) == expected, (container_tree(destination), expected)
+    result, value = second.write("write", destination, *new)
+    assert result.returncode == 0 and value["status"] in {"applied", "unchanged"}, (result, value)
+    assert container_tree(destination) == neighbors | installed, container_tree(destination)
+    result, value = first.target_command("remove")
+    assert result.returncode == 0 and value["status"] == "applied", (result, value)
+    assert (container_tree(destination) or {}) == neighbors, container_tree(destination)
+
+
+def container_recovery(base):
+    count = 0
+    for operation, phase in itertools.product(["install", "update"], ["prepare", "publish", "receipt-committed"]):
+        for first, second in [(GO, CONTAINER_WRITER), (CONTAINER_WRITER, GO)]:
+            case = base / "case"
+            case.mkdir()
+            names = "go->python" if first is GO else "python->go"
+            try:
+                interrupted_container(case, first, second, operation, phase)
+            except AssertionError as error:
+                raise AssertionError(f"interrupted skills {operation} {phase} {names}: {error}") from error
+            finally:
+                shutil.rmtree(case)
+            count += 1
+    return count
+
+
 def revision_nodes(revision):
     return [(node.path, node.data, node.mode) for node in revision.nodes]
 
@@ -541,6 +641,10 @@ def main():
         transactions.mkdir()
         for name, count in transaction_parity(transactions, drivers).items():
             counts[name] += count
+        containers = base / "containers"
+        containers.mkdir()
+        recovered = container_recovery(containers)
+        counts["python"] += recovered
         descriptors = base / "descriptors"
         descriptors.mkdir()
         descriptor_budget_parity(descriptors)
@@ -554,10 +658,12 @@ def main():
     print(f"Go native interop: {races} mixed-language admission races over {len(ORDERINGS)} orderings with equal "
           f"store records, {alias_text} and {len(contention)} store lock contention pairs, {observing} observation "
           f"equal to Python's ({fixture_count} fixture revisions, ancestors, unsafe paths), interrupted writes "
-          f"equal, low-descriptor success/failure release; {platform}; per-language comparisons: {compared}")
+          f"equal, {recovered} interrupted skill writes recovered by the other of Go and Python, low-descriptor success/failure release; {platform}; per-language comparisons: {compared}")
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "tree-writer":
         raise SystemExit(tree_writer())
+    if len(sys.argv) > 1 and sys.argv[1] == "container-writer":
+        raise SystemExit(container_writer())
     main()

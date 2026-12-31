@@ -1,5 +1,6 @@
 import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -96,6 +97,19 @@ class Node:
             raise ValueError("invalid revision metadata")
         if not isinstance(self.security, bytes):
             raise TypeError("security metadata must be immutable")
+
+
+def outermost(selectors: Iterable[str]) -> tuple[str, ...]:
+    ordered = sorted(set(selectors))
+    return tuple(
+        selector
+        for selector in ordered
+        if not any(selector.startswith(other + "/") for other in ordered)
+    )
+
+
+def within(path: str, selectors: Iterable[str]) -> bool:
+    return any(path == selector or path.startswith(selector + "/") for selector in selectors)
 
 
 @dataclass(frozen=True, slots=True)

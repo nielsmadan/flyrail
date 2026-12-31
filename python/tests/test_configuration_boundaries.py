@@ -188,7 +188,7 @@ def test_index_and_metadata_replacement_failures_preserve_membership(
     original_prepare = tx.prepare
     unrecorded: list[Path] = []
 
-    def interrupted(store: StateStore, plan: ResourcePlan) -> tx.Journal:
+    def interrupted(store: StateStore, plan: ResourcePlan) -> tx.AnyJournal:
         if seam == "before-journal":
             directory = transaction_path(plan.resource.destination, plan.receipt.transaction_id)
             state = directory / "staging"

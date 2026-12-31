@@ -540,10 +540,15 @@ def _settled_membership(
 
 
 def _activation_snapshots(
-    store: StateStore, refs: tuple[ResourceRef, ...], completed: tuple[Receipt, ...]
+    store: StateStore,
+    bundle_id: str,
+    refs: tuple[ResourceRef, ...],
+    completed: tuple[Receipt, ...],
 ) -> Snapshots:
     completed_refs = {receipt.resource for receipt in completed}
-    return {ref: snapshot_resource(store, ref) for ref in refs if ref not in completed_refs}
+    return {
+        ref: snapshot_resource(store, ref, bundle_id) for ref in refs if ref not in completed_refs
+    }
 
 
 def _activation_state(
@@ -562,7 +567,7 @@ def _activation_state(
         index = record.index if isinstance(record, LoadoutIndex) else record
         try:
             retained, completed = _settled_membership(record, target, refs)
-            snapshots = _activation_snapshots(target.store, refs, completed)
+            snapshots = _activation_snapshots(target.store, bundle_id, refs, completed)
             settled_claims(index, target, snapshots, retained)
             if isinstance(record, LoadoutIndex):
                 token = LoadoutActivationToken(
@@ -629,7 +634,7 @@ def _confirmation_plan(
             refs = _references(rendered, record, target, None)
             with resource_locks(store, refs, 0):
                 remaining, completed = _settled_membership(record, target, refs)
-                snapshots = _activation_snapshots(store, refs, completed)
+                snapshots = _activation_snapshots(store, bundle_id, refs, completed)
                 retirements: dict[Path, set[str]] = {}
                 for path, claim_id in settled_claims(record.index, target, snapshots, remaining):
                     retirements.setdefault(path, set()).add(claim_id)

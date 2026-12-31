@@ -147,6 +147,25 @@ func resolveArtifacts(ctx context.Context, rendered *RenderedBundle) (map[string
 	return resolved, nil
 }
 
+func renderedSelectors(rendered *RenderedBundle, resolved map[string]ResourceRef) map[string][]string {
+	selectors := map[string][]string{}
+	for _, artifact := range rendered.artifacts {
+		if artifact.subtree != "" {
+			key := refKey(resolved[artifact.id])
+			selectors[key] = append(selectors[key], artifact.subtree)
+		}
+	}
+	return selectors
+}
+
+func planSelectors(plans []ResourcePlan) map[string][]string {
+	selectors := make(map[string][]string, len(plans))
+	for _, plan := range plans {
+		selectors[refKey(plan.resource)] = plan.selectors
+	}
+	return selectors
+}
+
 func references(ctx context.Context, rendered *RenderedBundle, recorded *index, t *InstallationTarget, bundle *Bundle, resolved map[string]ResourceRef) ([]ResourceRef, *buildError) {
 	stores, failed := storePaths(t)
 	if failed != nil {
@@ -534,7 +553,7 @@ func buildPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, *bu
 			return nil, targetBuild(failed)
 		}
 	}
-	snapshots, failed := snapshotResources(ctx, t.store, refs, completed)
+	snapshots, failed := snapshotResources(ctx, t.store, r.identifier, renderedSelectors(r.rendered, resolved), refs, completed)
 	if failed != nil {
 		return nil, targetBuild(failed)
 	}
@@ -639,8 +658,8 @@ func publicPreview(ctx context.Context, r previewRequest) (*LifecyclePreview, er
 	return nil, built.value
 }
 
-func observedResource(ctx context.Context, t *InstallationTarget, reference ResourceRef) (ResourceObservation, *TargetError) {
-	observed, failed := summarizeResource(ctx, t.store, reference)
+func observedResource(ctx context.Context, t *InstallationTarget, reference ResourceRef, bundleID string) (ResourceObservation, *TargetError) {
+	observed, failed := summarizeResource(ctx, t.store, reference, bundleID)
 	if failed != nil {
 		return ResourceObservation{}, failed
 	}
@@ -652,14 +671,14 @@ func observedResource(ctx context.Context, t *InstallationTarget, reference Reso
 	}, nil
 }
 
-func inspectResource(ctx context.Context, t *InstallationTarget, recorded *index, reference ResourceRef, requireAuthority bool) ResourceObservation {
+func inspectResource(ctx context.Context, bundleID string, t *InstallationTarget, recorded *index, reference ResourceRef, requireAuthority bool) ResourceObservation {
 	failed := checkReceipt(ctx, t, recorded, reference)
 	if failed == nil && requireAuthority {
 		failed = requireLoadoutAuthority(ctx, t.store, reference)
 	}
 	if failed == nil {
 		var item ResourceObservation
-		if item, failed = observedResource(ctx, t, reference); failed == nil {
+		if item, failed = observedResource(ctx, t, reference, bundleID); failed == nil {
 			return item
 		}
 	}
@@ -710,7 +729,7 @@ func inspectRecorded(ctx context.Context, bundleID string, t *InstallationTarget
 	}
 	for _, reference := range source.sourceResources() {
 		active := recorded.activation != nil && current != nil && len(resourceClaimIDs(current.membership, reference)) != 0
-		resource := inspectResource(ctx, t, &source, reference, active)
+		resource := inspectResource(ctx, bundleID, t, &source, reference, active)
 		resource.Claims = slices.DeleteFunc(resource.Claims, func(claim ClaimObservation) bool {
 			return claim.BundleID == bundleID && retainedOnly[requirement{path: reference.Destination, identifier: claim.ClaimID}]
 		})
@@ -775,7 +794,7 @@ func recordPresent(ctx context.Context, t *InstallationTarget, key string) (bool
 
 func freshPlan(ctx context.Context, t *InstallationTarget, plan ResourcePlan, created []ancestor) (ResourcePlan, *TargetError) {
 	destination := plan.resource.Destination
-	if failed := require(destination, plan.before); failed != nil {
+	if failed := requireResource(plan.resource, plan.selectors, plan.before); failed != nil {
 		return ResourcePlan{}, failed
 	}
 	stored, present, err := t.store.Read(ctx, receiptKey(plan.resource))
@@ -797,14 +816,11 @@ func freshPlan(ctx context.Context, t *InstallationTarget, plan ResourcePlan, cr
 		return ResourcePlan{}, failure(CodeConcurrentChange, "preview recovery changed", destination)
 	}
 	staging := pathx.Join(plan.transactionDirectory, "staging")
-	current, failed := resourceAncestors(destination, staging)
+	current, failed := planAncestors(plan)
 	if failed != nil {
 		return ResourcePlan{}, failed
 	}
-	approved := approvedAncestors(plan, created, destination, staging)
-	same := !slices.ContainsFunc(current, func(item ancestor) bool { return !slices.ContainsFunc(approved, item.equal) }) &&
-		!slices.ContainsFunc(approved, func(item ancestor) bool { return !slices.ContainsFunc(current, item.equal) })
-	if !same {
+	if !sameAncestors(current, approvedAncestors(plan, created, destination, staging)) {
 		return ResourcePlan{}, failure(CodeConcurrentChange, "preview ancestor changed", staging)
 	}
 	return plan.withAncestors(current), nil
@@ -1030,7 +1046,8 @@ func runLocked(ctx context.Context, preview *LifecyclePreview, locks *transactio
 		}
 	}
 	if pending != nil || !refreshed.loadoutSource && refreshed.confirmation == nil {
-		if failed := locks.admitResources(ctx, refreshed.completed); failed != nil {
+		admitted := admission{identifier: identifier, selectors: planSelectors(refreshed.resources), completed: refreshed.completed}
+		if failed := locks.admitResources(ctx, admitted); failed != nil {
 			return failedResult(ctx, identifier, t, failed, nil)
 		}
 		refreshed, failed = fresh(ctx, refreshed, locks.created)
@@ -1084,7 +1101,7 @@ func apply(ctx context.Context, preview *LifecyclePreview, timeout time.Duration
 	return runLocked(ctx, preview, locks)
 }
 
-func recoverLocked(ctx context.Context, identifier string, t *InstallationTarget, recorded *index, refs []ResourceRef, locks *transactionLocks) InstallationResult {
+func recoverLocked(ctx context.Context, identifier string, t *InstallationTarget, recorded *index, refs []ResourceRef, selectors map[string][]string, locks *transactionLocks) InstallationResult {
 	current, failed := installationIndex(ctx, identifier, t)
 	if failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
@@ -1097,7 +1114,7 @@ func recoverLocked(ctx context.Context, identifier string, t *InstallationTarget
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
 	if !cleanup {
-		if failed := locks.admitResources(ctx, nil); failed != nil {
+		if failed := locks.admitResources(ctx, admission{identifier: identifier, selectors: selectors}); failed != nil {
 			return failedResult(ctx, identifier, t, failed, nil)
 		}
 	}
@@ -1222,7 +1239,7 @@ func recoverInstallation(ctx context.Context, identifier string, t *Installation
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
 	defer func() { _ = locks.Unlock() }()
-	return recoverLocked(ctx, identifier, t, recorded, refs, locks)
+	return recoverLocked(ctx, identifier, t, recorded, refs, nil, locks)
 }
 
 func synchronize(ctx context.Context, r previewRequest, timeout time.Duration) InstallationResult {
@@ -1237,7 +1254,11 @@ func synchronize(ctx context.Context, r previewRequest, timeout time.Duration) I
 	if recorded != nil && recorded.activation != nil {
 		return failedResult(ctx, identifier, t, stateFailure(t.store, CodeConflict, directLoadoutWrite), nil)
 	}
-	refs, built := references(ctx, r.rendered, recorded, t, r.bundle, nil)
+	resolved, failed := resolveArtifacts(ctx, r.rendered)
+	if failed != nil {
+		return failedResult(ctx, identifier, t, failed, nil)
+	}
+	refs, built := references(ctx, r.rendered, recorded, t, r.bundle, resolved)
 	if built != nil {
 		return failedResult(ctx, identifier, t, built.failure(), nil)
 	}
@@ -1256,7 +1277,7 @@ func synchronize(ctx context.Context, r previewRequest, timeout time.Duration) I
 	if failed := protectSynchronizationScopes(ctx, t, refs, scopes); failed != nil {
 		return failedResult(ctx, identifier, t, failed, nil)
 	}
-	if recovered := recoverLocked(ctx, identifier, t, recorded, refs, locks); recovered.Err != nil {
+	if recovered := recoverLocked(ctx, identifier, t, recorded, refs, renderedSelectors(r.rendered, resolved), locks); recovered.Err != nil {
 		return recovered
 	}
 	preview, built := buildPreview(context.WithoutCancel(ctx), r)

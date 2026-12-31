@@ -109,7 +109,7 @@ func preparePublishAndCleanupCommitAResourceAndReceipt(_ directoryStore: Bool) t
     ))
     #expect(try StateRecords.read(
         store, key: StateKey.resource(ref.destination, .journal), as: Journal.self, tag: "Journal",
-    ) == journal)
+    ) == journal.whole)
     let storage = try [directory, appendPath(directory, "staging"), appendPath(directory, "backup")]
     #expect(storage.map(permissions) == [0o700, 0o700, 0o700])
     #expect(try ResourceAdmission.observe(ref, store: store).recoveryPaths == [directory])
@@ -314,10 +314,11 @@ func aJournalRepeatingThePreviousReceiptIsRefused() throws {
     let ref = try existingDocument(root)
     let plan = try storePlan(ref, store: store, after: fileRevision("after\n"), previous: nil)
     let journal = try ResourceTransaction.prepare(plan, store: store)
-    let repeated = try Journal(
-        resource: ref, previous: journal.receipt, receipt: journal.receipt, before: journal.before,
-        staged: journal.staged, published: journal.published, backup: journal.backup, ancestors: journal.ancestors,
-    )
+    let whole = try #require(journal.whole)
+    let repeated = try JournalRecord.resource(Journal(
+        resource: ref, previous: whole.receipt, receipt: whole.receipt, before: whole.before,
+        staged: whole.staged, published: whole.published, backup: whole.backup, ancestors: whole.ancestors,
+    ))
     try StateRecords.write(store, key: StateKey.resource(ref.destination, .journal), value: repeated, expected: journal)
 
     #expect(kernelError { try ResourceTransaction.recover(ref, store: store) } == TargetError(

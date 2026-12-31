@@ -1,24 +1,30 @@
+use crate::filesystem::rename_exclusive;
 use crate::observation::{failure, io_failure, managed_metadata, managed_spelling};
 use crate::observations::{ErrorCode, TargetError};
 use crate::resource_io::{
-    ancestors, cleanup_revision, destroy, error_detail, move_revision, observe, require,
-    require_unchanged_since, resource_ancestors, validate_kind, write_revision,
+    admit_subtrees, ancestors, cleanup_revision, destroy, error_detail, fences,
+    is_recorded_directory, move_revision, observe, require, require_resource,
+    require_unchanged_since, resource_ancestors, resource_path, validate_kind, write_revision,
 };
 use crate::resource_models::{
-    Ancestor, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Preparation, Receipt,
-    ResourceKind, ResourceRef, Revision,
+    Ancestor, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Node, Preparation, Receipt,
+    ResourceKind, ResourceRef, Revision, outermost, within,
 };
-use crate::resource_plan::ResourcePlan;
+use crate::resource_plan::{
+    ResourcePlan, Selectors, rebase_node, selected, selected_subtrees, stored_receipt,
+};
 use crate::security::ensure_private;
 use crate::state::{
-    delete_record, destination_key, hierarchy_conflicts, read_record,
+    delete_record, destination_key, hierarchy_conflicts, read_record, read_tagged,
     recognized_transaction_directory, require_index, resource_key, store_lock, write_record,
 };
 use crate::stores::{StateStore, StoreLock};
+use crate::validation::{portable_path_key, validate_relative_path};
 use crate::values::ValueError;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 #[cfg(feature = "interop-test-seams")]
@@ -39,6 +45,49 @@ pub struct Journal {
     backup: Revision,
     ancestors: Vec<Ancestor>,
     schema_version: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubtreeChange {
+    path: String,
+    before: Revision,
+    staged: Revision,
+    published: Revision,
+    backup: Revision,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubtreeJournal {
+    resource: ResourceRef,
+    previous: Option<Receipt>,
+    receipt: Receipt,
+    changes: Vec<SubtreeChange>,
+    created: Vec<Node>,
+    pruned: Vec<Node>,
+    ancestors: Vec<Ancestor>,
+    schema_version: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnyJournal {
+    Whole(Journal),
+    Subtrees(SubtreeJournal),
+}
+
+struct ContentMove<'a> {
+    destination: PathBuf,
+    stage: PathBuf,
+    vault: PathBuf,
+    before: &'a Revision,
+    staged: &'a Revision,
+    published: &'a Revision,
+    backup: &'a Revision,
+}
+
+impl ContentMove<'_> {
+    fn changed(&self) -> bool {
+        self.before != self.staged
+    }
 }
 
 fn resource_lock_name(destination: &Path) -> String {
@@ -160,13 +209,43 @@ fn create_store_parents(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub struct SubtreeSelection<'a> {
+    pub identifier: &'a str,
+    pub desired: &'a Selectors,
+}
+
 fn admit_resource(
     store: &dyn StateStore,
     reference: &ResourceRef,
+    selection: SubtreeSelection<'_>,
     created: &mut Vec<Ancestor>,
 ) -> Result<(), TargetError> {
-    create_parents(reference.destination(), created)?;
-    crate::resource_io::admit(store, reference)
+    let admitted = (|| {
+        validate_kind(reference)?;
+        create_parents(reference.destination(), created)?;
+        let receipt = if reference.kind() == ResourceKind::SkillContainer {
+            stored_receipt(store, reference)?
+        } else {
+            None
+        };
+        let desired = selection
+            .desired
+            .get(reference)
+            .map_or(&[][..], Vec::as_slice);
+        admit_subtrees(
+            store,
+            reference,
+            &selected_subtrees(receipt.as_ref(), selection.identifier, desired),
+        )
+    })();
+    if admitted
+        .as_ref()
+        .is_err_and(|error| error.errno().is_none())
+    {
+        let _ = finish_committed(store, reference);
+    }
+    admitted
 }
 
 impl<'a> TransactionLocks<'a> {
@@ -181,6 +260,10 @@ impl<'a> TransactionLocks<'a> {
             store,
             index_key,
             references,
+            SubtreeSelection {
+                identifier: "",
+                desired: &Selectors::new(),
+            },
             Admission::Incremental,
             timeout,
             || Ok(()),
@@ -193,6 +276,7 @@ impl<'a> TransactionLocks<'a> {
         store: &'a dyn StateStore,
         index_key: &str,
         references: &[ResourceRef],
+        selection: SubtreeSelection<'_>,
         admission: Admission<'_>,
         timeout: Duration,
         validate_index: impl FnOnce() -> Result<(), TargetError>,
@@ -207,12 +291,9 @@ impl<'a> TransactionLocks<'a> {
         let incremental = matches!(admission, Admission::Incremental);
         let mut resources = Vec::with_capacity(ordered.len());
         for reference in &ordered {
-            if incremental {
-                validate_kind(reference)?;
-            }
             resources.push(ResourceLockGuard::acquire(store, reference, timeout)?);
             if incremental {
-                admit_resource(store, reference, &mut created)?;
+                admit_resource(store, reference, selection, &mut created)?;
             }
         }
         validate_resources()?;
@@ -223,8 +304,7 @@ impl<'a> TransactionLocks<'a> {
                     .iter()
                     .filter(|reference| !metadata_only.contains(reference))
                 {
-                    validate_kind(reference)?;
-                    admit_resource(store, reference, &mut created)?;
+                    admit_resource(store, reference, selection, &mut created)?;
                 }
                 metadata_only.to_vec()
             }
@@ -455,11 +535,11 @@ pub(crate) fn execute_transaction(
             });
         }
         applied.push(plan.resource().clone());
-        if let Some(journal) = journal.filter(|_| {
-            read_preconditions
+        if let Some(AnyJournal::Whole(journal)) = journal
+            && read_preconditions
                 .iter()
                 .any(|condition| condition.physical() == plan.resource().destination())
-        }) {
+        {
             changed.insert(plan.resource().destination(), journal.published().clone());
         }
     }
@@ -488,6 +568,100 @@ fn paths(directory: &Path) -> (PathBuf, PathBuf) {
     )
 }
 
+fn subtree_paths(directory: &Path, index: usize) -> (PathBuf, PathBuf) {
+    let name = format!("subtree-{index}");
+    (
+        directory.join("staging").join(&name),
+        directory.join("backup").join(name),
+    )
+}
+
+fn created_path(directory: &Path, index: usize) -> PathBuf {
+    directory.join("staging").join(format!("directory-{index}"))
+}
+
+fn transaction_entry(name: &str) -> bool {
+    name == "resource"
+        || name
+            .strip_prefix("subtree-")
+            .or_else(|| name.strip_prefix("directory-"))
+            .is_some_and(|index| {
+                index == "0"
+                    || (!index.is_empty()
+                        && !index.starts_with('0')
+                        && index.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+}
+
+fn selected_paths(
+    reference: &ResourceRef,
+    selectors: &[String],
+    before: &Revision,
+) -> Vec<PathBuf> {
+    if reference.kind() != ResourceKind::SkillContainer || before.data().is_some() {
+        return Vec::new();
+    }
+    selectors
+        .iter()
+        .map(|selector| reference.destination().join(selector))
+        .collect()
+}
+
+pub fn planned_ancestors(
+    reference: &ResourceRef,
+    selectors: &[String],
+    before: &Revision,
+    directory: &Path,
+) -> Result<Vec<Ancestor>, TargetError> {
+    let mut paths = selected_paths(reference, selectors, before);
+    paths.push(directory.join("staging"));
+    let paths = paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    resource_ancestors(reference.destination(), &paths)
+}
+
+pub fn plan_ancestors(plan: &ResourcePlan) -> Result<Vec<Ancestor>, TargetError> {
+    planned_ancestors(
+        plan.resource(),
+        plan.selectors(),
+        plan.before(),
+        plan.transaction_directory(),
+    )
+}
+
+fn content_moves<'a>(journal: &'a AnyJournal, directory: &Path) -> Vec<ContentMove<'a>> {
+    match journal {
+        AnyJournal::Whole(journal) => {
+            let (stage, vault) = paths(directory);
+            vec![ContentMove {
+                destination: journal.resource().destination().to_path_buf(),
+                stage,
+                vault,
+                before: journal.before(),
+                staged: journal.staged(),
+                published: journal.published(),
+                backup: journal.backup(),
+            }]
+        }
+        AnyJournal::Subtrees(journal) => journal
+            .changes()
+            .iter()
+            .enumerate()
+            .map(|(index, change)| {
+                let (stage, vault) = subtree_paths(directory, index);
+                ContentMove {
+                    destination: journal.resource().destination().join(change.path()),
+                    stage,
+                    vault,
+                    before: change.before(),
+                    staged: change.staged(),
+                    published: change.published(),
+                    backup: change.backup(),
+                }
+            })
+            .collect(),
+    }
+}
+
 fn journal_key(reference: &ResourceRef) -> String {
     resource_key(reference.destination(), "journal")
 }
@@ -511,7 +685,7 @@ fn invalid(error: &ValueError, path: &Path) -> TargetError {
 fn matching(
     store: &dyn StateStore,
     preparation: Option<Preparation>,
-    journal: &Journal,
+    journal: &AnyJournal,
 ) -> Result<Preparation, TargetError> {
     match preparation {
         Some(preparation)
@@ -568,10 +742,22 @@ fn read_preparation(
     read_record(store, &preparation_key(reference), "Preparation")
 }
 
+fn read_journal(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+) -> Result<Option<AnyJournal>, TargetError> {
+    let tags: &[&str] = if reference.kind() == ResourceKind::SkillContainer {
+        &["Journal", "SubtreeJournal"]
+    } else {
+        &["Journal"]
+    };
+    read_tagged(store, &journal_key(reference), tags)
+}
+
 fn records(
     store: &dyn StateStore,
     reference: &ResourceRef,
-) -> Result<(Option<Preparation>, Option<Journal>), TargetError> {
+) -> Result<(Option<Preparation>, Option<AnyJournal>), TargetError> {
     let preparation = read_preparation(store, reference)?;
     if let Some(selected) = &preparation
         && !known(store, selected)
@@ -579,14 +765,17 @@ fn records(
     {
         return Err(unrecognized_directory(store));
     }
-    let journal: Option<Journal> = read_record(store, &journal_key(reference), "Journal")?;
+    let journal = read_journal(store, reference)?;
     if let Some(journal) = &journal {
         matching(store, recognized(store, preparation.clone())?, journal)?;
     }
     Ok((preparation, journal))
 }
 
-fn preparation_for(store: &dyn StateStore, journal: &Journal) -> Result<Preparation, TargetError> {
+fn preparation_for(
+    store: &dyn StateStore,
+    journal: &AnyJournal,
+) -> Result<Preparation, TargetError> {
     let preparation = read_preparation(store, journal.resource())?;
     matching(store, recognized(store, preparation)?, journal)
 }
@@ -594,7 +783,7 @@ fn preparation_for(store: &dyn StateStore, journal: &Journal) -> Result<Preparat
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn transaction_directory(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
 ) -> Result<PathBuf, TargetError> {
     preparation_for(store, journal).map(|preparation| preparation.directory().to_path_buf())
 }
@@ -602,7 +791,14 @@ pub(crate) fn transaction_directory(
 fn path_exists(path: &Path) -> Result<bool, TargetError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
         Err(error) => Err(io_failure(&error, path)),
     }
 }
@@ -624,7 +820,20 @@ fn children(directory: &Path) -> Result<Vec<PathBuf>, TargetError> {
     Ok(result)
 }
 
-fn layout(directory: &Path) -> Result<(), TargetError> {
+fn entry_paths(journal: &AnyJournal, directory: &Path) -> BTreeSet<PathBuf> {
+    let created = match journal {
+        AnyJournal::Whole(_) => 0,
+        AnyJournal::Subtrees(journal) => journal.created().len(),
+    };
+    content_moves(journal, directory)
+        .into_iter()
+        .flat_map(|item| [item.stage, item.vault])
+        .chain((0..created).map(|index| created_path(directory, index)))
+        .collect()
+}
+
+fn layout(directory: &Path, journal: Option<&AnyJournal>) -> Result<(), TargetError> {
+    let known_entries = journal.map(|journal| entry_paths(journal, directory));
     managed_spelling(directory)?;
     for child in children(directory)? {
         let known = child
@@ -646,10 +855,17 @@ fn layout(directory: &Path) -> Result<(), TargetError> {
                 &child,
             ));
         }
-        if children(&child)?
-            .iter()
-            .any(|entry| entry.file_name().is_none_or(|name| name != "resource"))
-        {
+        if !children(&child)?.iter().all(|entry| {
+            known_entries.as_ref().map_or_else(
+                || {
+                    entry
+                        .file_name()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .is_some_and(transaction_entry)
+                },
+                |known| known.contains(entry),
+            )
+        }) {
             return Err(failure(
                 ErrorCode::RecoveryNeeded,
                 "unknown transaction data",
@@ -663,31 +879,91 @@ fn layout(directory: &Path) -> Result<(), TargetError> {
 fn transaction_ancestors(
     destination: &Path,
     directory: &Path,
+    subtrees: &[PathBuf],
 ) -> Result<Vec<Ancestor>, TargetError> {
     let (staged, backup) = paths(directory);
-    resource_ancestors(destination, &[&staged, &backup])
+    let paths = subtrees
+        .iter()
+        .chain([&staged, &backup])
+        .map(PathBuf::as_path)
+        .collect::<Vec<_>>();
+    resource_ancestors(destination, &paths)
+}
+
+fn created_ancestors(
+    journal: &SubtreeJournal,
+    directory: &Path,
+) -> Result<BTreeSet<PathBuf>, TargetError> {
+    let root = journal.resource().destination();
+    let mut accepted = BTreeSet::new();
+    for (index, node) in journal.created().iter().enumerate() {
+        let path = resource_path(root, node.path());
+        let staged = path_exists(&created_path(directory, index))?;
+        if !staged && !path_exists(&path)? {
+            continue;
+        }
+        if !staged && !is_recorded_directory(root, node)? {
+            return Err(failure(
+                ErrorCode::ConcurrentChange,
+                "resource ancestor changed",
+                path,
+            ));
+        }
+        accepted.insert(path);
+    }
+    Ok(accepted)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Evidence {
+    Complete,
+    Settled,
+}
+
+fn require_ancestors(
+    journal: &AnyJournal,
+    directory: &Path,
+    evidence: Evidence,
+) -> Result<(), TargetError> {
+    let destination = journal.resource().destination();
+    let settled = evidence == Evidence::Settled;
+    let (subtrees, created) = match journal {
+        AnyJournal::Subtrees(journal) if !settled => (
+            journal
+                .changes()
+                .iter()
+                .map(|change| destination.join(change.path()))
+                .collect(),
+            created_ancestors(journal, directory)?,
+        ),
+        _ => (Vec::new(), BTreeSet::new()),
+    };
+    let mut current = transaction_ancestors(destination, directory, &subtrees)?;
+    current.retain(|item| !created.contains(item.path()));
+    let recorded = journal.ancestors();
+    let dispensable =
+        |path: &Path| path.starts_with(directory) || (settled && path.starts_with(destination));
+    if !current.iter().all(|item| recorded.contains(item))
+        || !recorded
+            .iter()
+            .all(|item| current.contains(item) || dispensable(item.path()))
+    {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "resource ancestor changed",
+            destination,
+        ));
+    }
+    Ok(())
 }
 
 fn validate_ancestors(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
     directory: &Path,
+    evidence: Evidence,
 ) -> Result<(), TargetError> {
-    let reference = journal.resource();
-    let current = transaction_ancestors(reference.destination(), directory)?;
-    let retained = journal
-        .ancestors()
-        .iter()
-        .filter(|item| current.contains(item) || !item.path().starts_with(directory))
-        .cloned()
-        .collect::<Vec<_>>();
-    if current != retained {
-        return Err(failure(
-            ErrorCode::ConcurrentChange,
-            "resource ancestor changed",
-            reference.destination(),
-        ));
-    }
+    require_ancestors(journal, directory, evidence)?;
     for path in [
         directory.to_path_buf(),
         directory.join("staging"),
@@ -697,12 +973,19 @@ fn validate_ancestors(
             ensure_private(&path)?;
         }
     }
-    let authority = reference.authority_checked().map_err(error_detail)?;
-    let conflicts = hierarchy_conflicts(
-        store,
-        &authority,
-        reference.kind() != ResourceKind::Document,
-    )?;
+    let reference = journal.resource();
+    if evidence == Evidence::Settled && reference.kind() == ResourceKind::SkillContainer {
+        return Ok(());
+    }
+    let conflicts = match journal {
+        AnyJournal::Whole(_) => hierarchy_conflicts(
+            store,
+            &reference.authority_checked().map_err(error_detail)?,
+            reference.kind() != ResourceKind::Document,
+            None,
+        )?,
+        AnyJournal::Subtrees(journal) => fences(store, reference, &journal.selectors())?,
+    };
     if let Some(conflict) = conflicts.first() {
         return Err(failure(
             ErrorCode::Conflict,
@@ -715,19 +998,17 @@ fn validate_ancestors(
 
 fn current_receipt(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
 ) -> Result<Option<Receipt>, TargetError> {
     read_record(store, &receipt_key(journal.resource()), "Receipt")
 }
 
 fn require_journal(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
     directory: &Path,
 ) -> Result<(), TargetError> {
-    let recorded: Option<Journal> =
-        read_record(store, &journal_key(journal.resource()), "Journal")?;
-    if recorded.as_ref() != Some(journal) {
+    if read_journal(store, journal.resource())?.as_ref() != Some(journal) {
         return Err(failure(
             ErrorCode::RecoveryNeeded,
             "transaction record changed",
@@ -743,13 +1024,19 @@ fn remove_directories(directory: &Path, ignore_failures: bool) -> Result<(), Tar
         directory.join("backup"),
         directory.to_path_buf(),
     ] {
-        match fs::remove_dir(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound || ignore_failures => {}
-            Err(error) => return Err(io_failure(&error, &path)),
+        match remove_directory(&path) {
+            Err(error) if !ignore_failures => return Err(error),
+            _ => {}
         }
     }
     Ok(())
+}
+
+fn remove_directory(path: &Path) -> Result<(), TargetError> {
+    match fs::remove_dir(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_failure(&error, path)),
+        _ => Ok(()),
+    }
 }
 
 fn release(store: &dyn StateStore, preparation: &Preparation) {
@@ -758,14 +1045,14 @@ fn release(store: &dyn StateStore, preparation: &Preparation) {
     }
 }
 
-fn discard(directory: &Path, revisions: &[Revision]) {
-    let staged = paths(directory).0;
-    let destroyed = observe(&staged).and_then(|current| {
-        if !current.nodes().is_empty() && revisions.contains(&current) {
-            destroy(&staged, &current)
-        } else {
-            Ok(())
+type Written = Vec<(PathBuf, Revision)>;
+
+fn discard(directory: &Path, written: &Written) {
+    let destroyed = written.iter().try_for_each(|(path, revision)| {
+        if &observe(path)? == revision {
+            destroy(path, revision)?;
         }
+        Ok::<_, TargetError>(())
     });
     if destroyed.is_ok() {
         let _ = remove_directories(directory, true);
@@ -1023,7 +1310,7 @@ pub(crate) fn prepare(
     store: &dyn StateStore,
     plan: &ResourcePlan,
     guard: &ResourceLockGuard<'_>,
-) -> Result<Journal, TargetError> {
+) -> Result<AnyJournal, TargetError> {
     let reference = plan.resource();
     let destination = reference.destination();
     if guard.reference() != reference {
@@ -1047,14 +1334,14 @@ pub(crate) fn prepare(
             None,
         ));
     }
-    if resource_ancestors(destination, &[&directory.join("staging")])? != plan.ancestors() {
+    if plan_ancestors(plan)? != plan.ancestors() {
         return Err(failure(
             ErrorCode::ConcurrentChange,
             "resource ancestor changed",
             destination,
         ));
     }
-    require(destination, plan.before())?;
+    require_resource(reference, plan.selectors(), plan.before())?;
     if plan.require_existing() && plan.before().nodes().is_empty() {
         return Err(failure(
             ErrorCode::ConcurrentChange,
@@ -1100,14 +1387,14 @@ pub(crate) fn prepare(
             return Err(io_failure(&error, directory));
         }
     }
-    let mut staged = Vec::new();
-    match stage(store, plan, directory, &mut staged) {
+    let mut written = Written::new();
+    match stage(store, plan, directory, &mut written) {
         Ok(journal) => {
             inject("prepare")?;
             Ok(journal)
         }
         Err(error) => {
-            discard(directory, &staged);
+            discard(directory, &written);
             if !path_exists(directory).unwrap_or(true) {
                 release(store, &preparation);
             }
@@ -1120,25 +1407,51 @@ fn stage(
     store: &dyn StateStore,
     plan: &ResourcePlan,
     directory: &Path,
-    staged: &mut Vec<Revision>,
-) -> Result<Journal, TargetError> {
+    written: &mut Written,
+) -> Result<AnyJournal, TargetError> {
+    let reference = plan.resource();
     let storage_ancestors = storage(plan, directory)?;
     inject("directory")?;
-    if plan.after() != plan.before() {
-        let written = write_revision(&paths(directory).0, plan.after())?;
-        inject("staged")?;
-        staged.push(written);
-    }
-    let revision = staged
-        .first()
-        .cloned()
-        .unwrap_or_else(|| plan.before().clone());
-    let journal = journal_for(store, plan, directory, storage_ancestors, revision)?;
-    *staged = vec![journal.staged().clone(), journal.published().clone()];
+    let journal = if reference.kind() == ResourceKind::SkillContainer {
+        AnyJournal::Subtrees(subtree_journal(
+            plan,
+            directory,
+            storage_ancestors,
+            written,
+        )?)
+    } else {
+        AnyJournal::Whole(whole_journal(plan, directory, storage_ancestors, written)?)
+    };
+    validate_ancestors(store, &journal, directory, Evidence::Complete)?;
+    require_resource(reference, plan.selectors(), plan.before())?;
     touch(directory)?;
     inject("journal")?;
-    write_record(store, &journal_key(plan.resource()), &journal, None)?;
+    write_record(store, &journal_key(reference), &journal, None)?;
     Ok(journal)
+}
+
+fn stage_revision(
+    path: &Path,
+    revision: &Revision,
+    written: &mut Written,
+) -> Result<Revision, TargetError> {
+    let actual = write_revision(path, revision)?;
+    inject("staged")?;
+    written.push((path.to_path_buf(), actual.clone()));
+    Ok(actual)
+}
+
+fn stage_change(
+    path: &Path,
+    before: &Revision,
+    after: &Revision,
+    written: &mut Written,
+) -> Result<Revision, TargetError> {
+    if before == after {
+        Ok(before.clone())
+    } else {
+        stage_revision(path, after, written)
+    }
 }
 
 fn storage(plan: &ResourcePlan, directory: &Path) -> Result<Vec<Ancestor>, TargetError> {
@@ -1159,7 +1472,8 @@ fn storage(plan: &ResourcePlan, directory: &Path) -> Result<Vec<Ancestor>, Targe
         ensure_private(path)?;
         storage.push((path, expected));
     }
-    let storage_ancestors = transaction_ancestors(destination, directory)?;
+    let subtrees = selected_paths(plan.resource(), plan.selectors(), plan.before());
+    let storage_ancestors = transaction_ancestors(destination, directory, &subtrees)?;
     for (path, expected) in &storage {
         require(path, expected)?;
     }
@@ -1178,35 +1492,17 @@ fn storage(plan: &ResourcePlan, directory: &Path) -> Result<Vec<Ancestor>, Targe
     Ok(storage_ancestors)
 }
 
-fn journal_for(
-    store: &dyn StateStore,
+fn whole_journal(
     plan: &ResourcePlan,
     directory: &Path,
     storage_ancestors: Vec<Ancestor>,
-    staged: Revision,
+    written: &mut Written,
 ) -> Result<Journal, TargetError> {
-    let reference = plan.resource();
-    let destination = reference.destination();
-    let receipt = plan
-        .receipt()
-        .with_created_directories(
-            plan.receipt()
-                .created_directories()
-                .iter()
-                .filter_map(|marker| {
-                    staged
-                        .nodes()
-                        .iter()
-                        .find(|node| node.path() == marker.path())
-                        .cloned()
-                })
-                .collect(),
-        )
-        .map_err(|error| invalid(&error, destination))?;
-    let journal = Journal::new(
-        reference.clone(),
+    let staged = stage_change(&paths(directory).0, plan.before(), plan.after(), written)?;
+    Journal::new(
+        plan.resource().clone(),
         plan.previous().cloned(),
-        receipt,
+        plan.receipt().clone(),
         plan.before().clone(),
         staged.clone(),
         staged,
@@ -1214,42 +1510,137 @@ fn journal_for(
         storage_ancestors,
         2,
     )
-    .map_err(|error| invalid(&error, destination))?;
-    validate_ancestors(store, &journal, directory)?;
-    require(destination, plan.before())?;
-    Ok(journal)
+    .map_err(|error| invalid(&error, plan.resource().destination()))
+}
+
+fn stage_directories(
+    plan: &ResourcePlan,
+    directory: &Path,
+    written: &mut Written,
+) -> Result<Vec<Node>, TargetError> {
+    let destination = plan.resource().destination();
+    let mut created = Vec::new();
+    for planned in unselected_nodes(plan.after(), plan.before(), plan.selectors()) {
+        let empty = as_root(planned, destination)?;
+        let actual = stage_revision(&created_path(directory, created.len()), &empty, written)?;
+        for node in actual.nodes() {
+            created.push(
+                rebase_node(node, planned.path().to_owned())
+                    .map_err(|error| invalid(&error, destination))?,
+            );
+        }
+    }
+    Ok(created)
+}
+
+fn as_root(node: &Node, path: &Path) -> Result<Revision, TargetError> {
+    rebase_node(node, String::new())
+        .and_then(|node| Revision::new(vec![node]))
+        .map_err(|error| invalid(&error, path))
+}
+
+fn unselected_nodes<'a>(
+    revision: &'a Revision,
+    other: &'a Revision,
+    selectors: &'a [String],
+) -> impl Iterator<Item = &'a Node> {
+    let retained = other
+        .nodes()
+        .iter()
+        .map(Node::path)
+        .collect::<BTreeSet<_>>();
+    revision.nodes().iter().filter(move |node| {
+        !retained.contains(node.path())
+            && !selectors
+                .iter()
+                .any(|selector| within(node.path(), selector))
+    })
+}
+
+fn subtree_journal(
+    plan: &ResourcePlan,
+    directory: &Path,
+    storage_ancestors: Vec<Ancestor>,
+    written: &mut Written,
+) -> Result<SubtreeJournal, TargetError> {
+    let destination = plan.resource().destination();
+    let malformed = |error: ValueError| invalid(&error, destination);
+    let created = stage_directories(plan, directory, written)?;
+    let mut changes = Vec::with_capacity(plan.selectors().len());
+    for (index, selector) in plan.selectors().iter().enumerate() {
+        let before = selected(plan.before(), Some(selector)).map_err(malformed)?;
+        let after = selected(plan.after(), Some(selector)).map_err(malformed)?;
+        let staged = stage_change(&subtree_paths(directory, index).0, &before, &after, written)?;
+        changes.push(
+            SubtreeChange::new(
+                selector.clone(),
+                before.clone(),
+                staged.clone(),
+                staged,
+                before,
+            )
+            .map_err(malformed)?,
+        );
+    }
+    let markers = plan
+        .receipt()
+        .created_directories()
+        .iter()
+        .map(|marker| {
+            created
+                .iter()
+                .find(|node| node.path() == marker.path())
+                .unwrap_or(marker)
+                .clone()
+        })
+        .collect();
+    let receipt = plan
+        .receipt()
+        .with_created_directories(markers)
+        .map_err(malformed)?;
+    let pruned = unselected_nodes(plan.before(), plan.after(), plan.selectors())
+        .cloned()
+        .collect();
+    SubtreeJournal::new(
+        plan.resource().clone(),
+        plan.previous().cloned(),
+        receipt,
+        changes,
+        created,
+        pruned,
+        storage_ancestors,
+        1,
+    )
+    .map_err(malformed)
 }
 
 #[allow(dead_code, clippy::redundant_pub_crate)]
 pub(crate) fn publish_receipt(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
 ) -> Result<(), TargetError> {
     publish_receipt_with(store, journal, || {})
 }
 
 fn publish_receipt_with(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
     committed: impl FnOnce(),
 ) -> Result<(), TargetError> {
     inject("publish-receipt")?;
     let directory = transaction_directory(store, journal)?;
     require_journal(store, journal, &directory)?;
-    layout(&directory)?;
-    validate_ancestors(store, journal, &directory)?;
-    let (staged, backup) = paths(&directory);
+    layout(&directory, Some(journal))?;
+    validate_ancestors(store, journal, &directory, Evidence::Complete)?;
     let empty = Revision::empty();
-    require(&staged, &empty)?;
-    require(journal.resource().destination(), journal.published())?;
-    require(
-        &backup,
-        if journal.before() == journal.staged() {
-            &empty
-        } else {
-            journal.backup()
-        },
-    )?;
+    for item in content_moves(journal, &directory) {
+        require(&item.stage, &empty)?;
+        require(&item.destination, item.published)?;
+        require(
+            &item.vault,
+            if item.changed() { item.backup } else { &empty },
+        )?;
+    }
     if current_receipt(store, journal)?.as_ref() != journal.previous() {
         return Err(failure(
             ErrorCode::ConcurrentChange,
@@ -1270,75 +1661,123 @@ fn publish_receipt_with(
 }
 
 #[allow(dead_code, clippy::redundant_pub_crate)]
-pub(crate) fn publish(store: &dyn StateStore, journal: &Journal) -> Result<(), TargetError> {
+pub(crate) fn publish(store: &dyn StateStore, journal: &AnyJournal) -> Result<(), TargetError> {
     publish_with(store, journal, || {})
 }
 
 fn publish_with(
     store: &dyn StateStore,
-    journal: &Journal,
+    journal: &AnyJournal,
     committed: impl FnOnce(),
 ) -> Result<(), TargetError> {
-    let reference = journal.resource();
-    let destination = reference.destination();
     let directory = transaction_directory(store, journal)?;
-    let (staged, backup) = paths(&directory);
+    let moves = content_moves(journal, &directory);
     require_journal(store, journal, &directory)?;
-    validate_ancestors(store, journal, &directory)?;
-    require(destination, journal.before())?;
-    if journal.before() != journal.staged() {
-        require(&staged, journal.staged())?;
-        if !journal.before().nodes().is_empty() {
-            inject("backup-move")?;
-            move_revision(destination, &backup, journal.backup())?;
-            inject("backup")?;
-            inject("rename")?;
-            require(&backup, journal.backup())?;
+    validate_ancestors(store, journal, &directory, Evidence::Complete)?;
+    for item in &moves {
+        require(&item.destination, item.before)?;
+    }
+    if let AnyJournal::Subtrees(subtrees) = journal {
+        for (index, node) in subtrees.created().iter().enumerate() {
+            let staged = created_path(&directory, index);
+            require_ancestors(journal, &directory, Evidence::Complete)?;
+            require(&staged, &as_root(node, &staged)?)?;
+            rename_exclusive(
+                &staged,
+                &resource_path(journal.resource().destination(), node.path()),
+            )?;
         }
-        if !journal.staged().nodes().is_empty() {
-            inject("staging")?;
-            inject("rename")?;
-            move_revision(&staged, destination, journal.staged())?;
-        }
-        require(destination, journal.published())?;
+    }
+    for item in moves.iter().filter(|item| item.changed()) {
+        require_ancestors(journal, &directory, Evidence::Complete)?;
+        publish_move(item)?;
     }
     inject("publish")?;
-    validate_ancestors(store, journal, &directory)?;
-    require(destination, journal.published())?;
+    validate_ancestors(store, journal, &directory, Evidence::Complete)?;
+    for item in &moves {
+        require(&item.destination, item.published)?;
+    }
     publish_receipt_with(store, journal, committed)
 }
 
+fn publish_move(item: &ContentMove<'_>) -> Result<(), TargetError> {
+    require(&item.stage, item.staged)?;
+    if !item.before.nodes().is_empty() {
+        inject("backup-move")?;
+        move_revision(&item.destination, &item.vault, item.backup)?;
+        inject("backup")?;
+        inject("rename")?;
+        require(&item.vault, item.backup)?;
+    }
+    if !item.staged.nodes().is_empty() {
+        inject("staging")?;
+        inject("rename")?;
+        move_revision(&item.stage, &item.destination, item.staged)?;
+    }
+    require(&item.destination, item.published)?;
+    inject("subtree")
+}
+
 #[allow(clippy::redundant_pub_crate)]
-pub(crate) fn cleanup(store: &dyn StateStore, journal: &Journal) -> Result<(), TargetError> {
+pub(crate) fn cleanup(store: &dyn StateStore, journal: &AnyJournal) -> Result<(), TargetError> {
     let preparation = preparation_for(store, journal)?;
     let directory = preparation.directory();
     require_journal(store, journal, directory)?;
-    layout(directory)?;
-    validate_ancestors(store, journal, directory)?;
-    let (staged, backup) = paths(directory);
-    for (path, expected) in [
-        (&staged, [journal.staged(), journal.published()]),
-        (&backup, [journal.backup(), journal.before()]),
-    ] {
-        let current = observe(path)?;
-        if !current.nodes().is_empty() {
-            if !expected
-                .iter()
-                .any(|value| cleanup_revision(&current, value))
-            {
-                return Err(failure(
-                    ErrorCode::RecoveryNeeded,
-                    "unexpected cleanup revision",
-                    path,
-                ));
-            }
-            destroy(path, &current)?;
+    layout(directory, Some(journal))?;
+    validate_ancestors(store, journal, directory, Evidence::Settled)?;
+    let moves = content_moves(journal, directory);
+    for item in &moves {
+        clean(&item.vault, &[item.backup, item.before])?;
+    }
+    if let AnyJournal::Subtrees(subtrees) = journal {
+        remove_directory(&directory.join("backup"))?;
+        if current_receipt(store, journal)?.as_ref() == Some(journal.receipt()) {
+            remove_recorded(journal.resource(), subtrees.pruned());
+        } else {
+            remove_recorded(
+                journal.resource(),
+                &published_directories(subtrees, directory)?,
+            );
         }
+        for (index, node) in subtrees.created().iter().enumerate() {
+            let staged = created_path(directory, index);
+            clean(&staged, &[&as_root(node, &staged)?])?;
+        }
+    }
+    for item in &moves {
+        clean(&item.stage, &[item.staged, item.published])?;
     }
     remove_directories(directory, false)?;
     inject("cleanup")?;
     delete_record(store, &journal_key(journal.resource()), journal)?;
     delete_record(store, &preparation_key(journal.resource()), &preparation)
+}
+
+fn clean(path: &Path, expected: &[&Revision]) -> Result<(), TargetError> {
+    let current = observe(path)?;
+    if current.nodes().is_empty() {
+        return Ok(());
+    }
+    if !expected
+        .iter()
+        .any(|revision| cleanup_revision(&current, revision))
+    {
+        return Err(failure(
+            ErrorCode::RecoveryNeeded,
+            "unexpected cleanup revision",
+            path,
+        ));
+    }
+    destroy(path, &current)
+}
+
+fn remove_recorded(reference: &ResourceRef, directories: &[Node]) {
+    let root = reference.destination();
+    for node in directories.iter().rev() {
+        if matches!(is_recorded_directory(root, node), Ok(true)) {
+            let _ = fs::remove_dir(resource_path(root, node.path()));
+        }
+    }
 }
 
 fn preparation_time(directory: &Path) -> Result<SystemTime, TargetError> {
@@ -1348,80 +1787,193 @@ fn preparation_time(directory: &Path) -> Result<SystemTime, TargetError> {
 }
 
 #[allow(clippy::redundant_pub_crate)]
-pub(crate) fn rollback(store: &dyn StateStore, journal: &Journal) -> Result<(), TargetError> {
-    let reference = journal.resource();
-    let destination = reference.destination();
+pub(crate) fn rollback(store: &dyn StateStore, journal: &AnyJournal) -> Result<(), TargetError> {
     let directory = transaction_directory(store, journal)?;
-    let (staged_path, backup_path) = paths(&directory);
-    layout(&directory)?;
-    validate_ancestors(store, journal, &directory)?;
-    let actual = observe(destination)?;
-    let staged = observe(&staged_path)?;
-    let backup = observe(&backup_path)?;
-    // Only cleanup, after this check passed, removes the directory or moves its time.
-    if !actual.nodes().is_empty()
-        && (actual == *journal.before()
-            || actual == *journal.staged()
-            || actual == *journal.published())
-        && path_exists(&directory)?
+    layout(&directory, Some(journal))?;
+    if let AnyJournal::Subtrees(subtrees) = journal
+        && rolled_back(subtrees, &directory)?
     {
-        require_unchanged_since(destination, &actual, preparation_time(&directory)?)?;
-    }
-    if actual == *journal.before() && backup.nodes().is_empty() {
-        inject("rollback")?;
         return cleanup(store, journal);
     }
-    if !staged.nodes().is_empty() && staged != *journal.staged() && staged != *journal.published() {
-        return Err(failure(
-            ErrorCode::RecoveryNeeded,
-            "unexpected staged revision",
-            &staged_path,
-        ));
-    }
-    if !backup.nodes().is_empty() && backup != *journal.before() && backup != *journal.backup() {
-        return Err(failure(
-            ErrorCode::RecoveryNeeded,
-            "unexpected backup revision",
-            &backup_path,
-        ));
-    }
-    if journal.before() == journal.staged() {
-        require(destination, journal.before())?;
-    } else if !backup.nodes().is_empty() {
-        if !actual.nodes().is_empty() {
-            if (actual != *journal.published() && actual != *journal.staged())
-                || !staged.nodes().is_empty()
-            {
-                return Err(failure(
-                    ErrorCode::RecoveryNeeded,
-                    "unrecognized published revision",
-                    destination,
-                ));
-            }
-            move_revision(destination, &staged_path, &actual)?;
+    validate_ancestors(store, journal, &directory, Evidence::Complete)?;
+    let observed = content_moves(journal, &directory)
+        .into_iter()
+        .map(|item| {
+            Ok(ObservedMove {
+                actual: observe(&item.destination)?,
+                staged: observe(&item.stage)?,
+                backup: observe(&item.vault)?,
+                item,
+            })
+        })
+        .collect::<Result<Vec<_>, TargetError>>()?;
+    // Only cleanup, after this check passed, removes the directory or moves its time.
+    if path_exists(&directory)? {
+        for moved in observed.iter().filter(|moved| moved.recognized()) {
+            require_unchanged_since(
+                &moved.item.destination,
+                &moved.actual,
+                preparation_time(&directory)?,
+            )?;
         }
-        move_revision(&backup_path, destination, &backup)?;
-        require(destination, journal.before())?;
-    } else if actual == *journal.before() {
-    } else if journal.before().nodes().is_empty()
-        && actual == *journal.published()
-        && staged.nodes().is_empty()
-    {
-        move_revision(destination, &staged_path, &actual)?;
-    } else {
-        return Err(failure(
-            ErrorCode::RecoveryNeeded,
-            "cannot restore complete previous revision",
-            destination,
-        ));
+    }
+    if !observed.iter().all(ObservedMove::restored) {
+        for moved in &observed {
+            moved.require_restorable()?;
+        }
+        for moved in &observed {
+            require_ancestors(journal, &directory, Evidence::Complete)?;
+            moved.restore()?;
+        }
     }
     inject("rollback")?;
     cleanup(store, journal)
 }
 
+fn replaced(path: &Path, node: &Node) -> Result<bool, TargetError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(!metadata.is_dir()
+            || node.device().as_u64() != Some(metadata.dev())
+            || node.inode().as_u64() != Some(metadata.ino())),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(io_failure(&error, path)),
+    }
+}
+
+fn rolled_back(journal: &SubtreeJournal, directory: &Path) -> Result<bool, TargetError> {
+    if path_exists(&directory.join("backup"))? {
+        return Ok(false);
+    }
+    let root = journal.resource().destination();
+    let mut foreign: Vec<PathBuf> = Vec::new();
+    for node in journal.created() {
+        let path = resource_path(root, node.path());
+        if !foreign.iter().any(|directory| path.starts_with(directory)) && replaced(&path, node)? {
+            foreign.push(path);
+        }
+    }
+    for change in journal.changes() {
+        let path = root.join(change.path());
+        let restored = if foreign.iter().any(|directory| path.starts_with(directory)) {
+            change.before().nodes().is_empty()
+        } else {
+            observe(&path)? == *change.before()
+        };
+        if !restored {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn published_directories(
+    journal: &SubtreeJournal,
+    directory: &Path,
+) -> Result<Vec<Node>, TargetError> {
+    let mut published = Vec::new();
+    for (index, node) in journal.created().iter().enumerate() {
+        if !path_exists(&created_path(directory, index))? {
+            published.push(node.clone());
+        }
+    }
+    Ok(published)
+}
+
+struct ObservedMove<'a> {
+    item: ContentMove<'a>,
+    actual: Revision,
+    staged: Revision,
+    backup: Revision,
+}
+
+impl ObservedMove<'_> {
+    fn recognized(&self) -> bool {
+        !self.actual.nodes().is_empty()
+            && [self.item.before, self.item.staged, self.item.published].contains(&&self.actual)
+    }
+
+    fn restored(&self) -> bool {
+        self.actual == *self.item.before && self.backup.nodes().is_empty()
+    }
+
+    fn require_restorable(&self) -> Result<(), TargetError> {
+        let Self {
+            item,
+            actual,
+            staged,
+            backup,
+        } = self;
+        if !staged.nodes().is_empty() && staged != item.staged && staged != item.published {
+            return Err(failure(
+                ErrorCode::RecoveryNeeded,
+                "unexpected staged revision",
+                &item.stage,
+            ));
+        }
+        if !backup.nodes().is_empty() && backup != item.before && backup != item.backup {
+            return Err(failure(
+                ErrorCode::RecoveryNeeded,
+                "unexpected backup revision",
+                &item.vault,
+            ));
+        }
+        if !item.changed() {
+            return require(&item.destination, item.before);
+        }
+        let unpublished =
+            (actual != item.published && actual != item.staged) || !staged.nodes().is_empty();
+        if !backup.nodes().is_empty() {
+            if !actual.nodes().is_empty() && unpublished {
+                return Err(failure(
+                    ErrorCode::RecoveryNeeded,
+                    "unrecognized published revision",
+                    &item.destination,
+                ));
+            }
+        } else if actual != item.before
+            && (!item.before.nodes().is_empty()
+                || actual != item.published
+                || !staged.nodes().is_empty())
+        {
+            return Err(failure(
+                ErrorCode::RecoveryNeeded,
+                "cannot restore complete previous revision",
+                &item.destination,
+            ));
+        }
+        Ok(())
+    }
+
+    fn restore(&self) -> Result<(), TargetError> {
+        let Self {
+            item,
+            actual,
+            backup,
+            ..
+        } = self;
+        if !item.changed() || self.restored() {
+            return Ok(());
+        }
+        if !actual.nodes().is_empty() {
+            move_revision(&item.destination, &item.stage, actual)?;
+        }
+        if !backup.nodes().is_empty() {
+            move_revision(&item.vault, &item.destination, backup)?;
+            require(&item.destination, item.before)?;
+        }
+        Ok(())
+    }
+}
+
 fn abandon(store: &dyn StateStore, preparation: &Preparation) -> Result<(), TargetError> {
     let directory = preparation.directory();
-    let (staged, backup) = paths(directory);
     if path_exists(directory)? {
         if !known(store, preparation) {
             return Err(unrecognized_directory(store));
@@ -1434,7 +1986,7 @@ fn abandon(store: &dyn StateStore, preparation: &Preparation) -> Result<(), Targ
             )
         };
         let checked = (|| {
-            layout(directory)?;
+            layout(directory, None)?;
             for path in [
                 directory.to_path_buf(),
                 directory.join("staging"),
@@ -1444,7 +1996,11 @@ fn abandon(store: &dyn StateStore, preparation: &Preparation) -> Result<(), Targ
                     ensure_private(&path)?;
                 }
             }
-            Ok::<_, TargetError>((observe(&backup)?, observe(&staged)?))
+            let staged = children(&directory.join("staging"))?
+                .into_iter()
+                .map(|path| observe(&path).map(|revision| (path, revision)))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok::<_, TargetError>((observe(&directory.join("backup"))?, staged))
         })();
         let (retained, current) = match checked {
             Ok(value) => value,
@@ -1453,13 +2009,33 @@ fn abandon(store: &dyn StateStore, preparation: &Preparation) -> Result<(), Targ
             }
             Err(error) => return Err(error),
         };
-        if !retained.nodes().is_empty() {
+        if retained.nodes().len() > 1 {
             return Err(unrecognized());
         }
-        destroy(&staged, &current)?;
+        for (path, revision) in &current {
+            destroy(path, revision)?;
+        }
         remove_directories(directory, false)?;
     }
     delete_record(store, &preparation_key(preparation.resource()), preparation)
+}
+
+pub fn finish_committed(
+    store: &dyn StateStore,
+    reference: &ResourceRef,
+) -> Result<(), TargetError> {
+    let (_, journal) = records(store, reference)?;
+    let Some(journal @ AnyJournal::Subtrees(_)) = journal else {
+        return Ok(());
+    };
+    if journal.previous() == Some(journal.receipt())
+        || current_receipt(store, &journal)?.as_ref() != Some(journal.receipt())
+        || !crate::cancellation::begin_commit()
+    {
+        return Ok(());
+    }
+    crate::cancellation::mark_committed();
+    cleanup(store, &journal)
 }
 
 #[allow(clippy::redundant_pub_crate)]
@@ -1506,6 +2082,211 @@ pub(crate) fn recover(
     }
 }
 
+fn validate_receipts(
+    resource: &ResourceRef,
+    previous: Option<&Receipt>,
+    receipt: &Receipt,
+) -> Result<(), ValueError> {
+    if receipt.resource() != resource
+        || previous.is_some_and(|receipt| receipt.resource() != resource)
+    {
+        return Err(ValueError::new("journal receipt resources disagree"));
+    }
+    Ok(())
+}
+
+fn validate_revisions(
+    before: &Revision,
+    staged: &Revision,
+    published: &Revision,
+    backup: &Revision,
+) -> Result<(), ValueError> {
+    if before.content_digest() != backup.content_digest()
+        || staged.content_digest() != published.content_digest()
+    {
+        return Err(ValueError::new(
+            "journal private revisions must retain complete content",
+        ));
+    }
+    Ok(())
+}
+
+impl SubtreeChange {
+    pub(crate) fn new(
+        path: String,
+        before: Revision,
+        staged: Revision,
+        published: Revision,
+        backup: Revision,
+    ) -> Result<Self, ValueError> {
+        validate_relative_path(&path, "subtree change")?;
+        validate_revisions(&before, &staged, &published, &backup)?;
+        Ok(Self {
+            path,
+            before,
+            staged,
+            published,
+            backup,
+        })
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) const fn before(&self) -> &Revision {
+        &self.before
+    }
+
+    pub(crate) const fn staged(&self) -> &Revision {
+        &self.staged
+    }
+
+    pub(crate) const fn published(&self) -> &Revision {
+        &self.published
+    }
+
+    pub(crate) const fn backup(&self) -> &Revision {
+        &self.backup
+    }
+}
+
+impl SubtreeJournal {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        resource: ResourceRef,
+        previous: Option<Receipt>,
+        receipt: Receipt,
+        changes: Vec<SubtreeChange>,
+        created: Vec<Node>,
+        pruned: Vec<Node>,
+        ancestors: Vec<Ancestor>,
+        schema_version: i64,
+    ) -> Result<Self, ValueError> {
+        validate_receipts(&resource, previous.as_ref(), &receipt)?;
+        if resource.kind() != ResourceKind::SkillContainer {
+            return Err(ValueError::new(
+                "subtree journal requires a skill container",
+            ));
+        }
+        if schema_version != 1 {
+            return Err(ValueError::new("subtree journal schema must be 1"));
+        }
+        let keys = changes
+            .iter()
+            .map(|change| portable_path_key(change.path()))
+            .collect::<Vec<_>>();
+        if !changes.is_sorted_by(|left, right| left.path() <= right.path())
+            || outermost(&keys).len() != keys.len()
+        {
+            return Err(ValueError::new(
+                "subtree changes must be ordered and disjoint",
+            ));
+        }
+        for directories in [&created, &pruned] {
+            if !directories.is_sorted_by(|left, right| left.path() < right.path())
+                || directories.iter().any(|node| {
+                    node.data().is_some()
+                        || changes
+                            .iter()
+                            .any(|change| within(node.path(), change.path()))
+                })
+            {
+                return Err(ValueError::new(
+                    "journal directories must be ordered and outside subtree changes",
+                ));
+            }
+        }
+        if created
+            .iter()
+            .any(|node| pruned.iter().any(|other| other.path() == node.path()))
+        {
+            return Err(ValueError::new(
+                "journal cannot create and prune the same directory",
+            ));
+        }
+        Ok(Self {
+            resource,
+            previous,
+            receipt,
+            changes,
+            created,
+            pruned,
+            ancestors,
+            schema_version,
+        })
+    }
+
+    pub(crate) const fn resource(&self) -> &ResourceRef {
+        &self.resource
+    }
+
+    pub(crate) const fn previous(&self) -> Option<&Receipt> {
+        self.previous.as_ref()
+    }
+
+    pub(crate) const fn receipt(&self) -> &Receipt {
+        &self.receipt
+    }
+
+    pub(crate) fn changes(&self) -> &[SubtreeChange] {
+        &self.changes
+    }
+
+    fn selectors(&self) -> Vec<String> {
+        self.changes
+            .iter()
+            .map(|change| change.path.clone())
+            .collect()
+    }
+
+    pub(crate) fn created(&self) -> &[Node] {
+        &self.created
+    }
+
+    pub(crate) fn pruned(&self) -> &[Node] {
+        &self.pruned
+    }
+
+    pub(crate) fn ancestors(&self) -> &[Ancestor] {
+        &self.ancestors
+    }
+
+    pub(crate) const fn schema_version(&self) -> i64 {
+        self.schema_version
+    }
+}
+
+impl AnyJournal {
+    pub(crate) const fn resource(&self) -> &ResourceRef {
+        match self {
+            Self::Whole(journal) => journal.resource(),
+            Self::Subtrees(journal) => journal.resource(),
+        }
+    }
+
+    pub(crate) const fn previous(&self) -> Option<&Receipt> {
+        match self {
+            Self::Whole(journal) => journal.previous(),
+            Self::Subtrees(journal) => journal.previous(),
+        }
+    }
+
+    pub(crate) const fn receipt(&self) -> &Receipt {
+        match self {
+            Self::Whole(journal) => journal.receipt(),
+            Self::Subtrees(journal) => journal.receipt(),
+        }
+    }
+
+    pub(crate) fn ancestors(&self) -> &[Ancestor] {
+        match self {
+            Self::Whole(journal) => journal.ancestors(),
+            Self::Subtrees(journal) => journal.ancestors(),
+        }
+    }
+}
+
 impl Journal {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -1519,23 +2300,11 @@ impl Journal {
         ancestors: Vec<Ancestor>,
         schema_version: i64,
     ) -> Result<Self, ValueError> {
-        if receipt.resource() != &resource
-            || previous
-                .as_ref()
-                .is_some_and(|receipt| receipt.resource() != &resource)
-        {
-            return Err(ValueError::new("journal receipt resources disagree"));
-        }
+        validate_receipts(&resource, previous.as_ref(), &receipt)?;
         if schema_version != 2 {
             return Err(ValueError::new("journal schema must be 2"));
         }
-        if before.content_digest() != backup.content_digest()
-            || staged.content_digest() != published.content_digest()
-        {
-            return Err(ValueError::new(
-                "journal private revisions must retain complete content",
-            ));
-        }
+        validate_revisions(&before, &staged, &published, &backup)?;
         Ok(Self {
             resource,
             previous,
@@ -1587,6 +2356,9 @@ impl Journal {
 }
 
 #[cfg(test)]
+mod container_vectors;
+
+#[cfg(test)]
 #[allow(
     clippy::expect_used,
     clippy::unwrap_used,
@@ -1602,7 +2374,7 @@ mod tests {
     use crate::stores::MemoryStore;
     use crate::test_support::checkout_temp_dir;
     use std::io::Write as _;
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     use std::path::Path;
 
     fn index_key() -> String {
@@ -1625,6 +2397,13 @@ mod tests {
             ResourceKind::SkillContainer,
         )
         .expect("reference")
+    }
+
+    fn whole(journal: &AnyJournal) -> &Journal {
+        match journal {
+            AnyJournal::Whole(journal) => journal,
+            AnyJournal::Subtrees(_) => panic!("expected a whole journal"),
+        }
     }
 
     fn journal_record(store: &dyn StateStore, reference: &ResourceRef) -> Option<Vec<u8>> {
@@ -1796,7 +2575,7 @@ mod tests {
         let journal = prepare(&store, &plan, &guard).expect("prepare");
         let staged_path = paths(plan.transaction_directory()).0;
         let staged = observe(&staged_path).expect("staged");
-        assert!(cleanup_revision(&staged, journal.staged()));
+        assert!(cleanup_revision(&staged, whole(&journal).staged()));
         recover(&store, &guard).expect("recover");
         assert_eq!(observe(&destination).expect("restored"), before);
         assert_eq!(
@@ -1845,13 +2624,13 @@ mod tests {
         move_revision(
             &destination,
             &paths(plan.transaction_directory()).1,
-            journal.backup(),
+            whole(&journal).backup(),
         )
         .expect("backup move");
         move_revision(
             &paths(plan.transaction_directory()).0,
             &destination,
-            journal.staged(),
+            whole(&journal).staged(),
         )
         .expect("publish move");
         // Recycled inodes need the post-preparation identity check.
@@ -2041,7 +2820,7 @@ mod tests {
                     move_revision(
                         &destination,
                         &paths(plan.transaction_directory()).1,
-                        journal.backup(),
+                        whole(&journal).backup(),
                     )
                     .expect("backup move");
                 }
@@ -2052,13 +2831,13 @@ mod tests {
                     move_revision(
                         &destination,
                         &paths(plan.transaction_directory()).1,
-                        journal.backup(),
+                        whole(&journal).backup(),
                     )
                     .expect("backup move");
                     move_revision(
                         &paths(plan.transaction_directory()).0,
                         &destination,
-                        journal.staged(),
+                        whole(&journal).staged(),
                     )
                     .expect("publish move");
                     match name {
@@ -2245,7 +3024,7 @@ mod tests {
             )
             .expect("root"),
             Node::new(
-                "review".to_owned(),
+                "namespace".to_owned(),
                 None,
                 Count::Small(0o755),
                 Count::Small(i64::from(unsafe { libc::geteuid() })),
@@ -2256,16 +3035,16 @@ mod tests {
             )
             .expect("directory"),
             Node::new(
-                "review/SKILL.md".to_owned(),
-                Some(b"# Review\n".to_vec()),
-                Count::Small(0o644),
+                "namespace/review".to_owned(),
+                None,
+                Count::Small(0o755),
                 Count::Small(i64::from(unsafe { libc::geteuid() })),
                 Count::Small(i64::from(unsafe { libc::getegid() })),
                 Count::Small(0),
                 Count::Small(0),
                 Vec::new(),
             )
-            .expect("file"),
+            .expect("skill"),
         ])
         .expect("revision");
         let marker = after.nodes()[1].clone();
@@ -2278,18 +3057,23 @@ mod tests {
             2,
         )
         .expect("receipt");
-        let plan = plan(&store, &reference, before, after, None, next);
+        let plan = plan(&store, &reference, before, after, None, next)
+            .with_selectors(vec!["namespace/review".to_owned()]);
         let guard = ResourceLockGuard::acquire(&store, &reference, Duration::ZERO).expect("lock");
         let journal = prepare(&store, &plan, &guard).expect("prepare");
-        let physical = journal
-            .staged()
-            .nodes()
-            .iter()
-            .find(|node| node.path() == "review")
-            .expect("physical marker");
+        let AnyJournal::Subtrees(journal) = journal else {
+            panic!("expected a subtree journal");
+        };
+        let physical = observe(&created_path(plan.transaction_directory(), 1))
+            .and_then(|staged| {
+                rebase_node(&staged.nodes()[0], "namespace".to_owned())
+                    .map_err(|error| invalid(&error, reference.destination()))
+            })
+            .expect("staged directory");
+        assert_eq!(journal.created()[1], physical);
         assert_eq!(
             journal.receipt().created_directories(),
-            std::slice::from_ref(physical)
+            std::slice::from_ref(&physical)
         );
         assert_ne!(physical.inode(), marker.inode());
     }

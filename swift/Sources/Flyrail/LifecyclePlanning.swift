@@ -74,7 +74,8 @@ package enum LifecyclePlanning {
         let refs = try references(rendered, index: index, target: target, bundle: bundle, group: group)
         let provenance = try LoadoutRetention.scopes(bundleID: bundleID, target: target, resources: refs)
         let evidence = try sourceRetirementEvidence(index?.activation, target: target, refs: refs, group: group)
-        let states = try snapshots(refs, excluding: evidence.completed, store: target.store)
+        let states = try snapshots(refs, excluding: evidence.completed, store: target.store, bundleID: bundleID,
+                                   desired: group.selectors)
         let receipts = refs.compactMap { states[$0]?.receipt }
         let scopedReceipts = loadout ? receipts.filter { group.artifacts[$0.resource] != nil } : receipts
         try LoadoutRetention.protectScopes(provenance, receipts: scopedReceipts, store: target.store)
@@ -132,11 +133,12 @@ package enum LifecyclePlanning {
     }
 
     package static func snapshots(
-        _ resources: [ResourceRef], excluding receipts: [Receipt], store: any StateStore,
+        _ resources: [ResourceRef], excluding receipts: [Receipt], store: any StateStore, bundleID: String,
+        desired: [ResourceRef: [String]] = [:],
     ) throws -> [ResourceRef: ResourceState] {
         let excluded = Set(receipts.map(\.resource))
         return try Dictionary(uniqueKeysWithValues: resources.filter { !excluded.contains($0) }.map {
-            try ($0, ResourceAdmission.observe($0, store: store))
+            try ($0, ResourceAdmission.observe($0, store: store, bundleID: bundleID, desired: desired[$0] ?? []))
         })
     }
 
@@ -173,7 +175,8 @@ package enum LifecyclePlanning {
         try ResourcePlan(resource: plan.resource, before: plan.before, after: plan.after, previous: plan.previous,
                          receipt: plan.receipt, ancestors: ancestors ?? plan.ancestors,
                          transactionDirectory: plan.transactionDirectory, recoveryPaths: plan.recoveryPaths,
-                         requireExisting: plan.requireExisting, error: error ?? plan.error)
+                         requireExisting: plan.requireExisting, error: error ?? plan.error,
+                         selectors: plan.selectors)
     }
 
     package static func fresh(_ preview: LifecyclePreview, created: [Ancestor]) throws -> LifecyclePreview {
@@ -182,7 +185,7 @@ package enum LifecyclePlanning {
         try requireRecordPreconditions(preview)
         let plans = try preview.resources.map { plan in
             let destination = plan.resource.destination
-            try NativeObservation.requireRevision(destination, plan.before)
+            try NativeObservation.requireResource(plan.resource, selectors: plan.selectors, revision: plan.before)
             let stored = try StateRecords.raw(store, key: StateKey.resource(destination, .receipt))
             guard try stored == plan.previous.map({ try StateCodec.encode($0) }) else {
                 throw nativeFailure(.concurrentChange, "preview receipt changed", destination)
@@ -194,9 +197,7 @@ package enum LifecyclePlanning {
                 throw nativeFailure(.concurrentChange, "preview recovery changed", destination)
             }
             let staging = try TransactionLayout.stagingDirectory(plan.transactionDirectory)
-            let current = try ResourceTransaction.planAncestors(
-                destination: destination, directory: plan.transactionDirectory,
-            )
+            let current = try ResourceTransaction.planAncestors(plan)
             let approved = try plan.ancestors + created.filter { item in
                 try (within(destination, item.path) || within(staging, item.path)) && !plan.ancestors.contains(item)
             }

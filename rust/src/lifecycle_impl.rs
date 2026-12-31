@@ -11,23 +11,24 @@ use crate::editors::{Acquisition, EditStatus};
 use crate::loadout::ActivationPolicy;
 use crate::loadout::state::{
     self as activation, DIRECT_MUTATION, RECOVER_ACTIVATION, generation_members,
-    has_resource_recovery, missing_receipt, protect_scopes, require_authority, scope_indexes,
+    has_resource_recovery, protect_scopes, require_authority, scope_indexes,
 };
 use crate::models::OperationStatus;
 use crate::observation::failure;
 use crate::observations::{ErrorCode, TargetError};
 use crate::rendered::{DependencyMode, RenderedArtifact, RenderedBundle};
-use crate::resource_io::{error_detail, require, resource_ancestors};
+use crate::resource_io::{error_detail, require_resource};
 use crate::resource_models::{
     Ancestor, Generation, Index, IndexRecord, LoadoutActivationPhase, LoadoutIndex, Preparation,
     Receipt, ResourceRef,
 };
 use crate::resource_plan::{
-    ClaimChanges, artifact_claim, expects_receipt, pending_index, plan_resource, resource,
-    stored_receipt, summary, transaction_id,
+    ClaimChanges, Selectors, artifact_claim, expects_receipt, missing_receipt, pending_index,
+    plan_resource, resource, stored_receipt, summary, transaction_id,
 };
 use crate::resource_transaction::{
-    Admission, TransactionLocks, execute_transaction, index_completion, pending_recovery, recover,
+    Admission, SubtreeSelection, TransactionLocks, execute_transaction, index_completion,
+    pending_recovery, plan_ancestors, recover,
 };
 use crate::state::{
     index_key, read_index, read_record, require_index, resource_key, store_failure, write_record,
@@ -174,15 +175,7 @@ fn references(
     let resolved = if let Some(resolved) = resolved {
         resolved
     } else {
-        owned = rendered
-            .artifacts()
-            .iter()
-            .map(|artifact| {
-                resource(artifact)
-                    .map(|reference| (artifact.id().to_owned(), reference))
-                    .map_err(BuildError::Target)
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
+        owned = resolve_artifacts(rendered)?;
         &owned
     };
     let mut outputs: HashMap<ResourceRef, Vec<PathBuf>> = HashMap::new();
@@ -233,6 +226,33 @@ fn references(
         }
     }
     Ok(refs)
+}
+
+fn resolve_artifacts(
+    rendered: &RenderedBundle,
+) -> Result<HashMap<String, ResourceRef>, TargetError> {
+    rendered
+        .artifacts()
+        .iter()
+        .map(|artifact| resource(artifact).map(|reference| (artifact.id().to_owned(), reference)))
+        .collect()
+}
+
+fn desired_subtrees(
+    rendered: &RenderedBundle,
+    resolved: &HashMap<String, ResourceRef>,
+) -> Selectors {
+    let mut selectors = Selectors::new();
+    for artifact in rendered.artifacts() {
+        if let (Some(subtree), Some(reference)) = (artifact.subtree(), resolved.get(artifact.id()))
+        {
+            selectors
+                .entry(reference.clone())
+                .or_default()
+                .push(subtree.to_owned());
+        }
+    }
+    selectors
 }
 
 #[allow(clippy::too_many_lines)]
@@ -359,15 +379,7 @@ fn build_preview(
     if wrapper.is_some() && !loadout {
         return Err(index_failure(target, ErrorCode::Conflict, DIRECT_MUTATION).into());
     }
-    let resolved = rendered
-        .artifacts()
-        .iter()
-        .map(|artifact| {
-            resource(artifact)
-                .map(|reference| (artifact.id().to_owned(), reference))
-                .map_err(BuildError::Target)
-        })
-        .collect::<Result<HashMap<_, _>, _>>()?;
+    let resolved = resolve_artifacts(rendered)?;
     let refs = references(rendered, index.as_ref(), target, bundle, Some(&resolved))?;
     let by_artifact = rendered
         .artifacts()
@@ -484,7 +496,13 @@ fn build_preview(
         Some(record) => activation::retained_state(record, target, &selected.keys().collect())?,
         None => (Vec::new(), Vec::new()),
     };
-    let snapshots = activation::snapshots(store, &refs, &completed)?;
+    let snapshots = activation::snapshots(
+        store,
+        identifier,
+        &refs,
+        &completed,
+        &desired_subtrees(rendered, &resolved),
+    )?;
     if !loadout {
         protect_scopes(
             store,
@@ -726,8 +744,9 @@ fn preview_with_policy(
 fn public_summary(
     store: &dyn StateStore,
     reference: &ResourceRef,
+    bundle_id: &str,
 ) -> Result<ResourceObservation, TargetError> {
-    let observed = summary(store, reference)?;
+    let observed = summary(store, reference, bundle_id)?;
     Ok(ResourceObservation::observed(
         observed.destination().to_path_buf(),
         observed
@@ -807,7 +826,7 @@ pub(crate) fn inspect_record(
                 if active_refs.contains(reference) {
                     require_authority(store, reference)?;
                 }
-                public_summary(store, reference)
+                public_summary(store, reference, bundle_id)
             })();
             match item {
                 Ok(item) => match retained.get(reference.destination()) {
@@ -956,7 +975,7 @@ fn fresh(
         .iter()
         .map(|plan| {
             let destination = plan.resource().destination();
-            require(destination, plan.before())?;
+            require_resource(plan.resource(), plan.selectors(), plan.before())?;
             let stored = store
                 .read(&resource_key(destination, "receipt"))
                 .map_err(store_failure)?;
@@ -982,7 +1001,7 @@ fn fresh(
                 ));
             }
             let staging = plan.transaction_directory().join("staging");
-            let current = resource_ancestors(destination, &[&staging])?;
+            let current = plan_ancestors(plan)?;
             let mut approved = plan.ancestors().to_vec();
             approved.extend(
                 created
@@ -1046,10 +1065,12 @@ fn recovery_paths(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn acquire_transaction_locks<'a>(
     identifier: &str,
     target: &'a InstallationTarget,
     references: &[ResourceRef],
+    desired: &Selectors,
     admission: Admission<'_>,
     timeout: Duration,
     validate_index: impl FnOnce() -> Result<(), TargetError>,
@@ -1059,6 +1080,10 @@ fn acquire_transaction_locks<'a>(
         target.store().as_ref(),
         &installation_key(identifier, target),
         references,
+        SubtreeSelection {
+            identifier,
+            desired,
+        },
         admission,
         timeout,
         validate_index,
@@ -1098,10 +1123,16 @@ pub(crate) fn lock_preview<'a>(
     } else {
         Admission::Incremental
     };
+    let selectors = preview
+        .resources()
+        .iter()
+        .map(|plan| (plan.resource().clone(), plan.selectors().to_vec()))
+        .collect();
     acquire_transaction_locks(
         preview.bundle_id(),
         preview.target(),
         &preview_references(preview),
+        &selectors,
         admission,
         timeout,
         || {
@@ -1573,7 +1604,13 @@ fn reconcile_cleanup(
             crate::resource_io::validate_kind(reference)?;
         }
     }
-    let snapshots = activation::snapshots(store, references, &completed)?;
+    let snapshots = activation::snapshots(
+        store,
+        record.index().bundle_id(),
+        references,
+        &completed,
+        &Selectors::new(),
+    )?;
     let retireable =
         activation::settled_claims(record.index(), target, &snapshots, &retained, true)?;
     let phase = if retireable.is_empty() {
@@ -1662,6 +1699,7 @@ pub(crate) fn recover_installation(
         identifier,
         target,
         &references,
+        &Selectors::new(),
         admission,
         timeout,
         || require_locked_index(identifier, target, index.as_ref()).map(drop),
@@ -1701,7 +1739,11 @@ pub(crate) fn synchronize(
             Vec::new(),
         );
     }
-    let refs = match references(rendered, index.as_ref(), target, bundle, None) {
+    let resolved = match resolve_artifacts(rendered) {
+        Ok(value) => value,
+        Err(error) => return failed_result(identifier, target, error, Vec::new()),
+    };
+    let refs = match references(rendered, index.as_ref(), target, bundle, Some(&resolved)) {
         Ok(value) => value,
         Err(error) => return failed_result(identifier, target, build_failure(error), Vec::new()),
     };
@@ -1741,6 +1783,7 @@ pub(crate) fn synchronize(
         identifier,
         target,
         &refs,
+        &desired_subtrees(rendered, &resolved),
         admission,
         timeout,
         || require_locked_index(identifier, target, index.as_ref()).map(drop),

@@ -84,12 +84,12 @@ func TestAdmissionWritesAndReplaysTheAuthorityRecord(t *testing.T) {
 	root := tempRoot(t)
 	st := store.NewMemoryStore()
 	reference := documentRef(t, filepath.Join(root, "AGENTS.md"))
-	mustSucceed(t, admit(t.Context(), st, reference))
+	mustSucceed(t, admit(t.Context(), st, reference, nil))
 	recorded := storeValue(t, st, authorityKey(reference))
 	if string(recorded) != string(encodeRecord(reference)) {
 		t.Fatalf("authority record = %q", recorded)
 	}
-	mustSucceed(t, admit(t.Context(), st, reference))
+	mustSucceed(t, admit(t.Context(), st, reference, nil))
 	if again := storeValue(t, st, authorityKey(reference)); string(again) != string(recorded) {
 		t.Fatalf("re-admitted authority record = %q", again)
 	}
@@ -107,7 +107,7 @@ func TestAdmissionRefusesDisagreeingAuthorityIdentity(t *testing.T) {
 	if ok, err := st.Write(t.Context(), authorityKey(reference), encodeRecord(other), store.Absent()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	wantFailure(t, admit(t.Context(), st, reference), CodeInvalidState, "authority identity disagrees", reference.Destination)
+	wantFailure(t, admit(t.Context(), st, reference, nil), CodeInvalidState, "authority identity disagrees", reference.Destination)
 }
 
 func TestAdmissionRefusesKindDisagreement(t *testing.T) {
@@ -116,12 +116,12 @@ func TestAdmissionRefusesKindDisagreement(t *testing.T) {
 	st := store.NewMemoryStore()
 	document := filepath.Join(root, "AGENTS.md")
 	writeFile(t, document, "document")
-	wantFailure(t, admit(t.Context(), st, treeRef(t, document)), CodeUnsafePath, "resource kind disagrees with existing destination", document)
+	wantFailure(t, admit(t.Context(), st, treeRef(t, document), nil), CodeUnsafePath, "resource kind disagrees with existing destination", document)
 	directory := filepath.Join(root, "tree")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wantFailure(t, admit(t.Context(), st, documentRef(t, directory)), CodeUnsafePath, "resource kind disagrees with existing destination", directory)
+	wantFailure(t, admit(t.Context(), st, documentRef(t, directory), nil), CodeUnsafePath, "resource kind disagrees with existing destination", directory)
 }
 
 func TestAdmissionRefusesAncestorAndDescendantResources(t *testing.T) {
@@ -133,10 +133,10 @@ func TestAdmissionRefusesAncestorAndDescendantResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := treeRef(t, treeDestination)
-	mustSucceed(t, admit(t.Context(), st, tree))
+	mustSucceed(t, admit(t.Context(), st, tree, nil))
 	child := documentRef(t, filepath.Join(treeDestination, "child.md"))
-	wantFailure(t, admit(t.Context(), st, child), CodeConflict, "ancestor or descendant resource conflicts", tree.Destination)
-	wantFailure(t, admit(t.Context(), st, tree), CodeConflict, "ancestor or descendant resource conflicts", child.Destination)
+	wantFailure(t, admit(t.Context(), st, child, nil), CodeConflict, "ancestor or descendant resource conflicts", tree.Destination)
+	wantFailure(t, admit(t.Context(), st, tree, nil), CodeConflict, "ancestor or descendant resource conflicts", child.Destination)
 	if got := storeValue(t, st, authorityKey(child)); string(got) != string(encodeRecord(child)) {
 		t.Fatalf("refused child kept authority %q", got)
 	}
@@ -151,7 +151,7 @@ func TestAdmissionTreatsTransactionDirectoriesInsideATreeAsFences(t *testing.T) 
 	if err := os.MkdirAll(retained, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wantFailure(t, admit(t.Context(), st, treeRef(t, destination)), CodeConflict, "ancestor or descendant resource conflicts", retained)
+	wantFailure(t, admit(t.Context(), st, treeRef(t, destination), nil), CodeConflict, "ancestor or descendant resource conflicts", retained)
 }
 
 func TestAdmissionRejectsAChangedCanonicalDestination(t *testing.T) {
@@ -164,7 +164,7 @@ func TestAdmissionRejectsAChangedCanonicalDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorded := ResourceRef{Destination: filepath.Join(root, "config", "AGENTS.md"), Kind: ResourceDocument}
-	wantFailure(t, admit(t.Context(), store.NewMemoryStore(), recorded), CodeInvalidState, "resource canonical destination changed", "")
+	wantFailure(t, admit(t.Context(), store.NewMemoryStore(), recorded, nil), CodeInvalidState, "resource canonical destination changed", "")
 }
 
 func TestAdmissionRefusesWrongTypedAndNoncanonicalAuthorityRecords(t *testing.T) {
@@ -176,7 +176,7 @@ func TestAdmissionRefusesWrongTypedAndNoncanonicalAuthorityRecords(t *testing.T)
 	if ok, err := st.Write(t.Context(), key, []byte("{\"enum\": \"Ownership\", \"value\": \"file\"}\n"), store.Absent()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	wantFailure(t, admit(t.Context(), st, reference), CodeInvalidState, key+": record has the wrong type", "")
+	wantFailure(t, admit(t.Context(), st, reference, nil), CodeInvalidState, key+": record has the wrong type", "")
 	other := documentRef(t, filepath.Join(root, "OTHER.md"))
 	foreign := authorityKey(other)
 	encoded := encodeRecord(other)
@@ -184,12 +184,12 @@ func TestAdmissionRefusesWrongTypedAndNoncanonicalAuthorityRecords(t *testing.T)
 	if ok, err := st.Write(t.Context(), foreign, spaced, store.Absent()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	wantFailure(t, admit(t.Context(), st, other), CodeInvalidState, foreign+": record is not canonical", "")
+	wantFailure(t, admit(t.Context(), st, other, nil), CodeInvalidState, foreign+": record is not canonical", "")
 }
 
 func TestAdmissionRefusesAnInvalidReference(t *testing.T) {
 	t.Parallel()
-	wantFailure(t, admit(t.Context(), store.NewMemoryStore(), ResourceRef{Destination: "relative", Kind: ResourceDocument}),
+	wantFailure(t, admit(t.Context(), store.NewMemoryStore(), ResourceRef{Destination: "relative", Kind: ResourceDocument}, nil),
 		CodeInvalidState, "expected an absolute concrete path", "relative")
 }
 
@@ -200,7 +200,7 @@ func TestAdmissionHonoursCancellationBeforeWriting(t *testing.T) {
 	reference := documentRef(t, filepath.Join(root, "AGENTS.md"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	failed := admit(ctx, st, reference)
+	failed := admit(ctx, st, reference, nil)
 	if failed == nil || !errors.Is(failed, context.Canceled) {
 		t.Fatalf("admit after cancellation = %v, want context.Canceled", failed)
 	}
@@ -730,7 +730,7 @@ func TestVerifyObservedComparesEachDirectoryWithItsOwnChildren(t *testing.T) {
 	}
 	slices.SortFunc(walk.nodes, func(a, b node) int { return strings.Compare(a.path, b.path) })
 	observed := must(newRevision(walk.nodes))
-	if failed := verifyObserved(tree, observed, walk.signatures); failed != nil {
+	if failed := verifyObserved(tree, observed, walk.signatures, nil); failed != nil {
 		t.Fatalf("unchanged tree: %v", failed)
 	}
 	if diff := cmp.Diff(map[string][]string{"": {"a.md", "sub"}, "sub": {"b.md", "deeper"}, "sub/deeper": {"c.md"}},
@@ -740,7 +740,57 @@ func TestVerifyObservedComparesEachDirectoryWithItsOwnChildren(t *testing.T) {
 	writeFile(t, filepath.Join(tree, "sub", "deeper", "d.md"), "d")
 	deeper := filepath.Join(tree, "sub", "deeper")
 	walk.signatures[deeper] = lstatMetadata(t, deeper)
-	wantFailure(t, verifyObserved(tree, observed, walk.signatures), CodeConcurrentChange, "directory entries changed", deeper)
+	wantFailure(t, verifyObserved(tree, observed, walk.signatures, nil), CodeConcurrentChange, "directory entries changed", deeper)
+}
+
+func TestContainerObservationReadsOnlySelectedSubtrees(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(tempRoot(t), "skills")
+	writeFile(t, filepath.Join(root, "alpha", "SKILL.md"), "alpha")
+	writeFile(t, filepath.Join(root, "team", "review", "SKILL.md"), "review")
+	writeFile(t, filepath.Join(root, "other", "SKILL.md"), "other")
+	if err := os.Symlink("missing", filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	view, failed := observeContainer(root, []string{"alpha", "absent", "team/review"})
+	mustSucceed(t, failed)
+	var paths []string
+	for _, item := range view.revision.nodes {
+		paths = append(paths, item.path)
+	}
+	if diff := cmp.Diff([]string{"", "alpha", "alpha/SKILL.md", "team", "team/review", "team/review/SKILL.md"}, paths); diff != "" {
+		t.Errorf("observed paths (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]bool{"": true, "team": false}, view.occupied); diff != "" {
+		t.Errorf("occupied (-want +got):\n%s", diff)
+	}
+}
+
+func TestContainerObservationRefusesTwoSpellingsOfADirectory(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(tempRoot(t), "skills")
+	mkdir(t, filepath.Join(root, "a"))
+	_, failed := observeContainer(root, []string{"A/x", "a/y"})
+	wantFailure(t, failed, CodeUnsafePath, "managed directory spelling mismatch", filepath.Join(root, "a"))
+	_, failed = selectEntries(root, lstatMetadata(t, root), []string{"A", "a"})
+	wantFailure(t, failed, CodeUnsafePath, "managed directory spelling mismatch", filepath.Join(root, "a"))
+	_, failed = observeContainer(root, []string{"A/x"})
+	wantFailure(t, failed, CodeUnsafePath, "managed directory spelling mismatch", filepath.Join(root, "A"))
+}
+
+func TestVerifyObservedRechecksSelectedEntriesOfAContainer(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(tempRoot(t), "skills")
+	writeFile(t, filepath.Join(root, "alpha", "SKILL.md"), "alpha")
+	walk := observation{signatures: map[string]sysx.Metadata{}, leading: map[string]selection{}, occupied: map[string]bool{}}
+	mustSucceed(t, walk.visitLeading(root, "", []string{"alpha", "beta"}, 0))
+	observed := must(orderedRevision(walk.nodes))
+	writeFile(t, filepath.Join(root, "other", "SKILL.md"), "other")
+	walk.signatures[root] = lstatMetadata(t, root)
+	mustSucceed(t, verifyObserved(root, observed, walk.signatures, walk.leading))
+	writeFile(t, filepath.Join(root, "beta", "SKILL.md"), "beta")
+	walk.signatures[root] = lstatMetadata(t, root)
+	wantFailure(t, verifyObserved(root, observed, walk.signatures, walk.leading), CodeConcurrentChange, "selected directory entries changed", root)
 }
 
 func TestDirectoryListingIsNoFollowAndBounded(t *testing.T) {
@@ -1034,8 +1084,8 @@ func TestHierarchyConflictsAreStoreScoped(t *testing.T) {
 	tree := treeRef(t, filepath.Join(root, "config"))
 	child := documentRef(t, filepath.Join(root, "config", "child.md"))
 	first, second := store.NewMemoryStore(), store.NewMemoryStore()
-	mustSucceed(t, admit(t.Context(), first, tree))
-	mustSucceed(t, admit(t.Context(), second, child))
+	mustSucceed(t, admit(t.Context(), first, tree, nil))
+	mustSucceed(t, admit(t.Context(), second, child, nil))
 	conflicts, failed := hierarchyConflicts(t.Context(), second, ResourceAuthority{destination: child.Destination}, false)
 	mustSucceed(t, failed)
 	if len(conflicts) != 0 {

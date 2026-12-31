@@ -22,7 +22,9 @@ physical document, tree, or skill container has one authority, lock, receipt,
 and journal across owners, held in the application's `StateStore` rather than
 beside the resource. A logical installation index, held in the same store, is
 membership bookkeeping; it is not a second ownership authority. Disjoint
-sections or keys in one document can therefore have independent owners.
+sections or keys in one document can therefore have independent owners. A skill
+container's transaction moves only the selected skills, so its other content
+needs no validation.
 
 Contenders register permanent boundaries before ancestor/descendant validation.
 Cooperating writers acquire the index lock first, then resource locks in

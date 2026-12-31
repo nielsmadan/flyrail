@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,9 +27,11 @@ const (
 	payloadPattern   = "flyrail-interop-payload\n"
 )
 
-var sourceIncompatible = []string{"--mode", "--large", "--kind", "--section", "--payload", "--version"}
+var sourceIncompatible = []string{"--mode", "--large", "--kind", "--subtrees", "--section", "--payload", "--version"}
 
-var barrierBoundaries = map[string]string{"prepare": seams.Prepare, "receipt-committed": seams.ReceiptCommitted}
+var barrierBoundaries = map[string]string{
+	"prepare": seams.Prepare, "publish": seams.PublishReceipt, "receipt-committed": seams.ReceiptCommitted,
+}
 
 type operation func(ctx context.Context, o options, stdin io.Reader, stdout io.Writer) error
 
@@ -142,6 +145,43 @@ func generatedContent(o options, kind string) (flyrail.Content, flyrail.Family, 
 	return content, flyrail.FamilyInstructions, err
 }
 
+func generatedArtifacts(o options, destination string) ([]flyrail.RenderedArtifact, error) {
+	subtrees, skills := o.values["--subtrees"]
+	if !skills {
+		content, family, err := generatedContent(o, o.value("--kind", "document"))
+		if err != nil {
+			return nil, err
+		}
+		artifact, err := flyrail.NewRenderedArtifact(flyrail.RenderedArtifactParams{
+			ID: "guide", Family: family, Destination: destination, Content: content,
+		})
+		return []flyrail.RenderedArtifact{artifact}, err
+	}
+	if o.has("--kind") || o.has("--section") || o.has("--mode") {
+		return nil, errors.New("--subtrees cannot be combined with --kind, --section or --mode")
+	}
+	data, err := payload(o)
+	if err != nil {
+		return nil, err
+	}
+	content, err := flyrail.NewTreeContent([]flyrail.BundleEntry{{Path: "SKILL.md", Data: data}})
+	if err != nil {
+		return nil, err
+	}
+	var artifacts []flyrail.RenderedArtifact
+	for subtree := range strings.SplitSeq(subtrees, ",") {
+		artifact, err := flyrail.NewRenderedArtifact(flyrail.RenderedArtifactParams{
+			ID: strings.ReplaceAll(subtree, "/", "-"), Family: flyrail.FamilySkills,
+			Destination: destination, Content: content, Subtree: subtree,
+		})
+		if err != nil {
+			return nil, err
+		}
+		artifacts = append(artifacts, artifact)
+	}
+	return artifacts, nil
+}
+
 func generatedInstallation(o options, bundleID string) (*flyrail.Bundle, *flyrail.RenderedBundle, error) {
 	if o.has("--agent") || o.has("--node") {
 		return nil, nil, errors.New("--agent and --node require --source")
@@ -162,17 +202,11 @@ func generatedInstallation(o options, bundleID string) (*flyrail.Bundle, *flyrai
 	if err != nil {
 		return nil, nil, err
 	}
-	content, family, err := generatedContent(o, o.value("--kind", "document"))
+	artifacts, err := generatedArtifacts(o, destination)
 	if err != nil {
 		return nil, nil, err
 	}
-	artifact, err := flyrail.NewRenderedArtifact(flyrail.RenderedArtifactParams{
-		ID: "guide", Family: family, Destination: destination, Content: content,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	rendered, err := flyrail.NewRenderedBundle([]flyrail.RenderedArtifact{artifact}, nil, nil, nil)
+	rendered, err := flyrail.NewRenderedBundle(artifacts, nil, nil, nil)
 	return bundle, rendered, err
 }
 

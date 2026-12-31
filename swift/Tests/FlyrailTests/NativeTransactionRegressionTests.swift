@@ -36,10 +36,10 @@ func nativeSameGenerationRepairRollbackRetainsModifiedPreimage() throws {
     expectNativeError(.ioError) { try ResourceTransaction.publish(journal, store: store, seam: publishFault) }
     #expect(try NativeObservation.snapshot(path).revision.nodes.isEmpty)
     #expect(try NativeObservation.snapshot(backup).revision == original)
-    #expect(try NativeObservation.snapshot(staged).revision == journal.staged)
+    #expect(try NativeObservation.snapshot(staged).revision == journal.whole?.staged)
     #expect(try StateRecords.read(
         store, key: StateKey.resource(path, .journal), as: Journal.self, tag: "Journal",
-    ) == journal)
+    ) == journal.whole)
     let recoveryFault = NativeTransactionSeam {
         if $0 == "rollback-backup" {
             throw TargetError(code: .ioError, message: "rollback interrupted")
@@ -48,7 +48,7 @@ func nativeSameGenerationRepairRollbackRetainsModifiedPreimage() throws {
     expectNativeError(.ioError) { try ResourceTransaction.recover(ref, store: store, seam: recoveryFault) }
     #expect(try NativeObservation.snapshot(path).revision == original)
     #expect(try NativeObservation.snapshot(backup).revision.nodes.isEmpty)
-    #expect(try NativeObservation.snapshot(staged).revision == journal.staged)
+    #expect(try NativeObservation.snapshot(staged).revision == journal.whole?.staged)
     try ResourceTransaction.recover(ref, store: store)
     try ResourceTransaction.recover(ref, store: store)
     #expect(try NativeObservation.snapshot(path).revision == original)

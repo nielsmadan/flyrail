@@ -50,7 +50,8 @@ source may receive its content.
 ## Source edits
 
 - **Skills** write the named subtree under `skills/`, including authored
-  assets. A skill policy selects the requested active skills harnesses and
+  assets. Other entries under `skills/` stay as they are and can be links; a link
+  at the named skill, inside it or above it is refused. A skill policy selects the requested active skills harnesses and
   sets `render = false` to preserve the authored skill (see
   [skill policies](#skill-policies)). The policy is an
   individually owned manifest entry. Resolve same-name offerings and overrides

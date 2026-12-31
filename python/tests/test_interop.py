@@ -246,6 +246,7 @@ def test_fixture_records_cover_every_state_record_type() -> None:
         "Journal",
         "Preparation",
         "Receipt",
+        "SubtreeJournal",
     }
 
 

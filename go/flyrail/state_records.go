@@ -216,6 +216,19 @@ func newRevision(nodes []node) (revision, error) {
 	return revision{nodes: slices.Clone(nodes)}, nil
 }
 
+func outermost(selectors []string) []string {
+	ordered := slices.Compact(slices.Sorted(slices.Values(selectors)))
+	return slices.DeleteFunc(slices.Clone(ordered), func(selector string) bool {
+		return slices.ContainsFunc(ordered, func(other string) bool { return strings.HasPrefix(selector, other+"/") })
+	})
+}
+
+func within(path string, selectors []string) bool {
+	return slices.ContainsFunc(selectors, func(selector string) bool {
+		return path == selector || strings.HasPrefix(path, selector+"/")
+	})
+}
+
 func (r revision) data() ([]byte, bool) {
 	if len(r.nodes) == 0 || !r.nodes[0].hasData {
 		return nil, false
@@ -700,16 +713,105 @@ type journal struct {
 	ancestors []ancestor
 }
 
+func checkJournalReceipts(resource ResourceRef, previous *receipt, next receipt) error {
+	if !resourceRefsEqual(next.resource, resource) || previous != nil && !resourceRefsEqual(previous.resource, resource) {
+		return newValueError("journal receipt resources disagree")
+	}
+	return nil
+}
+
+func checkPrivateRevisions(before, staged, published, backup revision) error {
+	if before.contentDigest() != backup.contentDigest() || staged.contentDigest() != published.contentDigest() {
+		return newValueError("journal private revisions must retain complete content")
+	}
+	return nil
+}
+
 func newJournal(j journal, schemaVersion int64) (journal, error) {
-	if !resourceRefsEqual(j.receipt.resource, j.resource) || j.previous != nil && !resourceRefsEqual(j.previous.resource, j.resource) {
-		return journal{}, newValueError("journal receipt resources disagree")
+	if err := checkJournalReceipts(j.resource, j.previous, j.receipt); err != nil {
+		return journal{}, err
 	}
 	if schemaVersion != stateSchemaVersion {
 		return journal{}, newValueError("journal schema must be 2")
 	}
-	if j.before.contentDigest() != j.backup.contentDigest() || j.staged.contentDigest() != j.published.contentDigest() {
-		return journal{}, newValueError("journal private revisions must retain complete content")
+	if err := checkPrivateRevisions(j.before, j.staged, j.published, j.backup); err != nil {
+		return journal{}, err
 	}
+	j.ancestors = slices.Clone(j.ancestors)
+	return j, nil
+}
+
+type subtreeChange struct {
+	path      string
+	before    revision
+	staged    revision
+	published revision
+	backup    revision
+}
+
+func newSubtreeChange(c subtreeChange) (subtreeChange, error) {
+	if err := validateRelativePath(c.path, "subtree change"); err != nil {
+		return subtreeChange{}, err
+	}
+	if err := checkPrivateRevisions(c.before, c.staged, c.published, c.backup); err != nil {
+		return subtreeChange{}, err
+	}
+	return c, nil
+}
+
+const subtreeJournalSchemaVersion = 1
+
+type subtreeJournal struct {
+	resource  ResourceRef
+	previous  *receipt
+	receipt   receipt
+	changes   []subtreeChange
+	created   []node
+	pruned    []node
+	ancestors []ancestor
+}
+
+func (j subtreeJournal) selectors() []string {
+	selectors := make([]string, 0, len(j.changes))
+	for _, change := range j.changes {
+		selectors = append(selectors, change.path)
+	}
+	return selectors
+}
+
+func newSubtreeJournal(j subtreeJournal, schemaVersion int64) (subtreeJournal, error) {
+	if err := checkJournalReceipts(j.resource, j.previous, j.receipt); err != nil {
+		return subtreeJournal{}, err
+	}
+	if j.resource.Kind != ResourceSkillContainer {
+		return subtreeJournal{}, newValueError("subtree journal requires a skill container")
+	}
+	if schemaVersion != subtreeJournalSchemaVersion {
+		return subtreeJournal{}, newValueError("subtree journal schema must be 1")
+	}
+	selectors := j.selectors()
+	keys := make([]string, 0, len(selectors))
+	for _, selector := range selectors {
+		keys = append(keys, portablePathKey(selector))
+	}
+	if !slices.IsSorted(selectors) || len(outermost(keys)) != len(keys) {
+		return subtreeJournal{}, newValueError("subtree changes must be ordered and disjoint")
+	}
+	for _, directories := range [][]node{j.created, j.pruned} {
+		for index, item := range directories {
+			if item.hasData || within(item.path, selectors) || index > 0 && item.path <= directories[index-1].path {
+				return subtreeJournal{}, newValueError("journal directories must be ordered and outside subtree changes")
+			}
+		}
+	}
+	if slices.ContainsFunc(j.created, func(item node) bool {
+		return slices.ContainsFunc(j.pruned, func(other node) bool { return other.path == item.path })
+	}) {
+		return subtreeJournal{}, newValueError("journal cannot create and prune the same directory")
+	}
+	j.changes = slices.Clone(j.changes)
+	j.created = slices.Clone(j.created)
+	j.pruned = slices.Clone(j.pruned)
 	j.ancestors = slices.Clone(j.ancestors)
 	return j, nil
 }

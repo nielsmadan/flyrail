@@ -86,9 +86,7 @@ def test_created_container_parents_belong_to_shared_provenance_until_last_owner(
         assert (root / "namespace").is_dir() and list((root / "namespace").iterdir()) == []
 
 
-def test_directory_evidence_updates_to_published_identity_after_content_update(
-    tmp_path: Path,
-) -> None:
+def test_directory_evidence_survives_a_content_update(tmp_path: Path) -> None:
     root = tmp_path / "skills"
     target = InstallationTarget(DirectoryStore(tmp_path / "index"))
     assert sync(bundle(), skill(root, "review"), target).status is OperationStatus.APPLIED
@@ -99,8 +97,8 @@ def test_directory_evidence_updates_to_published_identity_after_content_update(
     )
     second = receipt(root, target.store).created_directories
     actual = {node.path: node for node in observe(root).nodes}
+    assert first == second
     assert all(node == actual[node.path] for node in second)
-    assert tuple(node.inode for node in first) != tuple(node.inode for node in second)
     assert remove("team", target).status is OperationStatus.APPLIED
     assert not root.exists()
 

@@ -305,13 +305,13 @@ func retainedState(ctx context.Context, t *InstallationTarget, x index, acquired
 	return remaining, completed, nil
 }
 
-func snapshotResources(ctx context.Context, st store.Store, refs []ResourceRef, completed []receipt) (resourceSnapshots, *TargetError) {
+func snapshotResources(ctx context.Context, st store.Store, identifier string, selectors map[string][]string, refs []ResourceRef, completed []receipt) (resourceSnapshots, *TargetError) {
 	snapshots := make(resourceSnapshots, len(refs)-len(completed))
 	for _, ref := range refs {
 		if slices.ContainsFunc(completed, func(recorded receipt) bool { return resourceRefsEqual(recorded.resource, ref) }) {
 			continue
 		}
-		snapshot, failed := snapshotResource(ctx, st, ref)
+		snapshot, failed := snapshotResource(ctx, st, ref, identifier, selectors[refKey(ref)])
 		if failed != nil {
 			return nil, failed
 		}

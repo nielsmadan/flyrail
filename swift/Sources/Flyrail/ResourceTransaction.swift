@@ -18,18 +18,44 @@ package enum ResourceTransaction {
     ]
     package static let recoveryBoundaries = ["rollback-stage", "rollback-backup", "rollback"]
 
-    package static func planAncestors(destination: ResourcePath, directory: ResourcePath) throws -> [Ancestor] {
-        try union([destination, TransactionLayout.stagingDirectory(directory)])
+    package static func planAncestors(
+        destination: ResourcePath, directory: ResourcePath, subtrees: [ResourcePath] = [],
+    ) throws -> [Ancestor] {
+        try union([destination] + subtrees + [TransactionLayout.stagingDirectory(directory)])
     }
 
-    package static func journalAncestors(destination: ResourcePath, directory: ResourcePath) throws -> [Ancestor] {
+    package static func planAncestors(
+        _ resource: ResourceRef, selectors: [String], before: Revision, directory: ResourcePath,
+    ) throws -> [Ancestor] {
+        try planAncestors(
+            destination: resource.destination, directory: directory,
+            subtrees: subtreePaths(resource, selectors: selectors, before: before),
+        )
+    }
+
+    package static func planAncestors(_ plan: ResourcePlan) throws -> [Ancestor] {
+        try planAncestors(
+            plan.resource, selectors: plan.selectors, before: plan.before, directory: plan.transactionDirectory,
+        )
+    }
+
+    package static func journalAncestors(
+        destination: ResourcePath, directory: ResourcePath, subtrees: [ResourcePath] = [],
+    ) throws -> [Ancestor] {
         let resources = try TransactionLayout.resources(directory)
-        return try union([destination, resources.staged, resources.backup])
+        return try union([destination] + subtrees + [resources.staged, resources.backup])
+    }
+
+    private static func subtreePaths(
+        _ resource: ResourceRef, selectors: [String], before: Revision,
+    ) throws -> [ResourcePath] {
+        guard resource.kind == .skillContainer, before.data == nil else { return [] }
+        return try selectors.map { try appendPath(resource.destination, $0) }
     }
 
     package static func prepare(
         _ plan: ResourcePlan, store: any StateStore, seam: NativeTransactionSeam = .none,
-    ) throws -> Journal {
+    ) throws -> JournalRecord {
         let resource = plan.resource
         let destination = resource.destination
         let directory = plan.transactionDirectory
@@ -38,10 +64,10 @@ package enum ResourceTransaction {
         ) else {
             throw TargetError(code: .invalidState, message: "planned transaction directory is not recognized")
         }
-        guard try planAncestors(destination: destination, directory: directory) == plan.ancestors else {
+        guard try planAncestors(plan) == plan.ancestors else {
             throw nativeFailure(.concurrentChange, "resource ancestor changed", destination)
         }
-        try NativeObservation.requireRevision(destination, plan.before)
+        try NativeObservation.requireResource(resource, selectors: plan.selectors, revision: plan.before)
         if plan.requireExisting, plan.before.nodes.isEmpty {
             throw nativeFailure(.concurrentChange, "required existing resource disappeared", destination)
         }
@@ -71,25 +97,20 @@ package enum ResourceTransaction {
             }
             throw nativeIO(code, path: directory)
         }
-        var staged: [Revision] = []
-        let journal: Journal
+        var staged: [(path: ResourcePath, revision: Revision)] = []
+        let journal: JournalRecord
         do {
             let ancestors = try storage(plan)
             try seam("directory")
-            if plan.after != plan.before {
-                staged = try [NativeTransactionIO.writeRevision(
-                    TransactionLayout.resources(directory).staged, revision: plan.after, seam: seam,
-                )]
-                try seam("staged")
-            }
-            let prepared = try journalFor(plan, store: store, ancestors: ancestors, staged: staged.first ?? plan.before)
-            staged = [prepared.staged, prepared.published]
+            let prepared = try stagedJournal(plan, ancestors: ancestors, written: &staged, seam: seam)
+            try validateAncestors(prepared, store: store, directory: directory)
+            try NativeObservation.requireResource(resource, selectors: plan.selectors, revision: plan.before)
             try record(prepared, directory: directory, store: store, seam: seam)
             journal = prepared
         } catch let crash as NativeSimulatedCrash {
             throw crash
         } catch {
-            discard(directory, revisions: staged)
+            discard(directory, staged: staged)
             if absent(directory) {
                 release(preparation, store: store)
             }
@@ -100,51 +121,66 @@ package enum ResourceTransaction {
     }
 
     package static func publish(
-        _ journal: Journal, store: any StateStore, seam: NativeTransactionSeam = .none,
+        _ journal: JournalRecord, store: any StateStore, seam: NativeTransactionSeam = .none,
         committed: () -> Void = {},
     ) throws {
-        let destination = journal.resource.destination
         let directory = try transactionDirectory(journal, store: store)
-        let (staged, backup) = try TransactionLayout.resources(directory)
+        let moves = try journal.moves(directory)
         try requireJournal(journal, store: store, directory: directory)
         try validateAncestors(journal, store: store, directory: directory)
-        try NativeObservation.requireRevision(destination, journal.before)
-        if journal.before != journal.staged {
-            try NativeObservation.requireRevision(staged, journal.staged)
-            if !journal.before.nodes.isEmpty {
-                try seam("backup-move")
-                try NativeTransactionIO.move(destination, to: backup, revision: journal.backup)
-                try seam("backup")
-                try seam("rename")
-                try NativeObservation.requireRevision(backup, journal.backup)
-            }
-            if !journal.staged.nodes.isEmpty {
-                try seam("staging")
-                try seam("rename")
-                try NativeTransactionIO.move(staged, to: destination, revision: journal.staged)
-            }
-            try NativeObservation.requireRevision(destination, journal.published)
+        for item in moves {
+            try NativeObservation.requireRevision(item.destination, item.before)
+        }
+        if let container = journal.container {
+            try publishCreated(container, directory: directory, seam: seam)
+        }
+        for item in moves where item.changed {
+            try publish(item, seam: seam) { try requireAncestors(journal, directory: directory) }
         }
         try seam("publish")
         try validateAncestors(journal, store: store, directory: directory)
-        try NativeObservation.requireRevision(destination, journal.published)
+        for item in moves {
+            try NativeObservation.requireRevision(item.destination, item.published)
+        }
         try publishReceipt(journal, store: store, seam: seam, committed: committed)
     }
 
+    private static func publish(
+        _ item: ResourceMove, seam: NativeTransactionSeam, recheck: () throws -> Void,
+    ) throws {
+        try NativeObservation.requireRevision(item.stage, item.staged)
+        if !item.before.nodes.isEmpty {
+            try seam("backup-move")
+            try recheck()
+            try NativeTransactionIO.move(item.destination, to: item.vault, revision: item.backup)
+            try seam("backup")
+            try seam("rename")
+            try NativeObservation.requireRevision(item.vault, item.backup)
+        }
+        if !item.staged.nodes.isEmpty {
+            try seam("staging")
+            try seam("rename")
+            try recheck()
+            try NativeTransactionIO.move(item.stage, to: item.destination, revision: item.staged)
+        }
+        try NativeObservation.requireRevision(item.destination, item.published)
+    }
+
     package static func publishReceipt(
-        _ journal: Journal, store: any StateStore, seam: NativeTransactionSeam = .none,
+        _ journal: JournalRecord, store: any StateStore, seam: NativeTransactionSeam = .none,
         committed: () -> Void = {},
     ) throws {
         try seam("publish-receipt")
         let directory = try transactionDirectory(journal, store: store)
         try requireJournal(journal, store: store, directory: directory)
-        try layout(directory)
+        try layout(directory, journal: journal)
         try validateAncestors(journal, store: store, directory: directory)
-        let (staged, backup) = try TransactionLayout.resources(directory)
         let empty = try Revision()
-        try NativeObservation.requireRevision(staged, empty)
-        try NativeObservation.requireRevision(journal.resource.destination, journal.published)
-        try NativeObservation.requireRevision(backup, journal.before == journal.staged ? empty : journal.backup)
+        for item in try journal.moves(directory) {
+            try NativeObservation.requireRevision(item.stage, empty)
+            try NativeObservation.requireRevision(item.destination, item.published)
+            try NativeObservation.requireRevision(item.vault, item.changed ? item.backup : empty)
+        }
         guard try StateRecords.receipt(store, journal.resource.destination) == journal.previous else {
             throw nativeFailure(.concurrentChange, "receipt changed before commit", journal.resource.destination)
         }
@@ -158,23 +194,25 @@ package enum ResourceTransaction {
         try seam("receipt-committed")
     }
 
-    package static func cleanup(_ journal: Journal, store: any StateStore, seam: NativeTransactionSeam = .none) throws {
+    package static func cleanup(
+        _ journal: JournalRecord, store: any StateStore, seam: NativeTransactionSeam = .none,
+    ) throws {
         let preparation = try preparation(for: journal, store: store)
         let directory = preparation.directory
         try requireJournal(journal, store: store, directory: directory)
-        try layout(directory)
-        try validateAncestors(journal, store: store, directory: directory)
-        let (staged, backup) = try TransactionLayout.resources(directory)
-        for (path, expected) in [
-            (staged, [journal.staged, journal.published]),
-            (backup, [journal.backup, journal.before]),
-        ] {
-            let current = try NativeObservation.snapshot(path).revision
-            guard !current.nodes.isEmpty else { continue }
-            guard expected.contains(where: { current.nodes == Array($0.nodes.prefix(current.nodes.count)) }) else {
-                throw nativeFailure(.recoveryNeeded, "unexpected cleanup revision", path)
-            }
-            try NativeTransactionIO.destroy(path, revision: current, seam: seam)
+        try layout(directory, journal: journal)
+        try validateAncestors(journal, store: store, directory: directory, settled: true)
+        let moves = try journal.moves(directory)
+        for item in moves {
+            try clean(item.vault, expected: [item.backup, item.before], seam: seam)
+        }
+        if let container = journal.container {
+            try removeDirectory(TransactionLayout.backupDirectory(directory), ignoringFailures: false)
+            let current = try StateRecords.receipt(store, journal.resource.destination)
+            try cleanDirectories(container, directory: directory, committed: current == journal.receipt, seam: seam)
+        }
+        for item in moves {
+            try clean(item.stage, expected: [item.staged, item.published], seam: seam)
         }
         try removeDirectories(directory, ignoringFailures: false)
         try seam("cleanup")
@@ -188,13 +226,23 @@ package enum ResourceTransaction {
         )
     }
 
-    package static func transactionDirectory(_ journal: Journal, store: any StateStore) throws -> ResourcePath {
+    static func clean(_ path: ResourcePath, expected: [Revision], seam: NativeTransactionSeam) throws {
+        let current = try NativeObservation.snapshot(path).revision
+        guard !current.nodes.isEmpty else { return }
+        guard expected.contains(where: { current.nodes == Array($0.nodes.prefix(current.nodes.count)) }) else {
+            throw nativeFailure(.recoveryNeeded, "unexpected cleanup revision", path)
+        }
+        try NativeTransactionIO.destroy(path, revision: current, seam: seam)
+    }
+
+    package static func transactionDirectory(_ journal: JournalRecord, store: any StateStore) throws -> ResourcePath {
         try preparation(for: journal, store: store).directory
     }
 
     private static func union(_ paths: [ResourcePath]) throws -> [Ancestor] {
         var result: [Ancestor] = []
-        for path in paths {
+        var visited: Set<ResourcePath?> = []
+        for path in paths where visited.insert(parentPath(path)).inserted {
             for item in try NativeObservation.ancestors(path) where !result.contains(item) {
                 result.append(item)
             }
@@ -203,7 +251,7 @@ package enum ResourceTransaction {
     }
 
     private static func record(
-        _ journal: Journal, directory: ResourcePath, store: any StateStore, seam: NativeTransactionSeam,
+        _ journal: JournalRecord, directory: ResourcePath, store: any StateStore, seam: NativeTransactionSeam,
     ) throws {
         var times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW)), timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW))]
         guard try NativeFilesystem.withName(directory.platformBytes, { utimensat(AT_FDCWD, $0, &times, 0) }) == 0 else {
@@ -229,7 +277,10 @@ package enum ResourceTransaction {
             try ensurePrivate(path)
             storage.append((path, expected))
         }
-        let ancestors = try journalAncestors(destination: destination, directory: directory)
+        let ancestors = try journalAncestors(
+            destination: destination, directory: directory,
+            subtrees: subtreePaths(plan.resource, selectors: plan.selectors, before: plan.before),
+        )
         for (path, expected) in storage {
             try NativeObservation.requireRevision(path, expected)
         }
@@ -239,37 +290,37 @@ package enum ResourceTransaction {
         return ancestors
     }
 
-    private static func journalFor(
-        _ plan: ResourcePlan, store: any StateStore, ancestors: [Ancestor], staged: Revision,
-    ) throws -> Journal {
-        let resource = plan.resource
-        let journal: Journal
+    private static func stagedJournal(
+        _ plan: ResourcePlan, ancestors: [Ancestor], written: inout [(path: ResourcePath, revision: Revision)],
+        seam: NativeTransactionSeam,
+    ) throws -> JournalRecord {
         do {
-            let receipt = try Receipt(
-                resource: resource, transactionID: plan.receipt.transactionID, claims: plan.receipt.claims,
-                provenance: plan.receipt.provenance,
-                createdDirectories: plan.receipt.createdDirectories.compactMap { marker in
-                    staged.nodes.first { exactTextEqual($0.path, marker.path) }
-                },
-            )
-            journal = try Journal(
-                resource: resource, previous: plan.previous, receipt: receipt, before: plan.before,
+            guard plan.resource.kind != .skillContainer else {
+                return try .container(prepareContainer(plan, ancestors: ancestors, written: &written, seam: seam))
+            }
+            var staged = plan.before
+            if plan.after != plan.before {
+                let path = try TransactionLayout.resources(plan.transactionDirectory).staged
+                staged = try NativeTransactionIO.writeRevision(path, revision: plan.after, seam: seam)
+                written.append((path, staged))
+                try seam("staged")
+            }
+            return try .resource(Journal(
+                resource: plan.resource, previous: plan.previous, receipt: plan.receipt, before: plan.before,
                 staged: staged, published: staged, backup: plan.before, ancestors: ancestors,
-            )
+            ))
         } catch let error as FlyrailValueError {
-            throw nativeFailure(.invalidState, error.message, resource.destination)
+            throw nativeFailure(.invalidState, error.message, plan.resource.destination)
         }
-        try validateAncestors(journal, store: store, directory: plan.transactionDirectory)
-        try NativeObservation.requireRevision(resource.destination, plan.before)
-        return journal
     }
 
-    private static func discard(_ directory: ResourcePath, revisions: [Revision]) {
+    private static func discard(_ directory: ResourcePath, staged: [(path: ResourcePath, revision: Revision)]) {
         do {
-            let (staged, _) = try TransactionLayout.resources(directory)
-            let current = try NativeObservation.snapshot(staged).revision
-            if !current.nodes.isEmpty, revisions.contains(current) {
-                try NativeTransactionIO.destroy(staged, revision: current)
+            for (path, revision) in staged {
+                let current = try NativeObservation.snapshot(path).revision
+                if !current.nodes.isEmpty, current == revision {
+                    try NativeTransactionIO.destroy(path, revision: current)
+                }
             }
             try removeDirectories(directory, ignoringFailures: true)
         } catch {
@@ -287,8 +338,10 @@ package enum ResourceTransaction {
         }
     }
 
-    private static func requireJournal(_ journal: Journal, store: any StateStore, directory: ResourcePath) throws {
-        guard try StateRecords.journal(store, journal.resource.destination) == journal else {
+    private static func requireJournal(
+        _ journal: JournalRecord, store: any StateStore, directory: ResourcePath,
+    ) throws {
+        guard try StateRecords.journal(store, journal.resource) == journal else {
             throw nativeFailure(.recoveryNeeded, "transaction record changed", directory)
         }
     }
@@ -297,20 +350,19 @@ package enum ResourceTransaction {
 extension ResourceTransaction {
     static func records(
         _ resource: ResourceRef, store: any StateStore,
-    ) throws -> (preparation: Preparation?, journal: Journal?) {
-        let destination = resource.destination
-        let preparation = try StateRecords.preparation(store, destination)
+    ) throws -> (preparation: Preparation?, journal: JournalRecord?) {
+        let preparation = try StateRecords.preparation(store, resource.destination)
         if let preparation, !known(preparation, store: store), !absent(preparation.directory) {
             throw unrecognizedDirectory(store)
         }
-        let journal = try StateRecords.journal(store, destination)
+        let journal = try StateRecords.journal(store, resource)
         if let journal {
             _ = try matching(recognized(preparation, store: store), journal: journal, store: store)
         }
         return (preparation, journal)
     }
 
-    static func preparation(for journal: Journal, store: any StateStore) throws -> Preparation {
+    static func preparation(for journal: JournalRecord, store: any StateStore) throws -> Preparation {
         let preparation = try StateRecords.preparation(store, journal.resource.destination)
         return try matching(recognized(preparation, store: store), journal: journal, store: store)
     }
@@ -326,7 +378,8 @@ extension ResourceTransaction {
         StateRecords.failure(store, .recoveryNeeded, "transaction record names an unrecognized directory")
     }
 
-    static func layout(_ directory: ResourcePath) throws {
+    static func layout(_ directory: ResourcePath, journal: JournalRecord? = nil) throws {
+        let known = try journal.map { try entryPaths($0, directory: directory) }
         try NativeAuthority.managedSpelling(directory)
         for child in try children(directory) {
             guard [TransactionLayout.staging, TransactionLayout.backup]
@@ -339,23 +392,59 @@ extension ResourceTransaction {
             guard metadata.st_mode & S_IFMT == S_IFDIR else {
                 throw nativeFailure(.unsafePath, "expected a directory", child.path)
             }
-            guard try children(child.path).allSatisfy({ $0.name == Array(TransactionLayout.resource.utf8) }) else {
+            guard try children(child.path).allSatisfy({
+                known?.contains($0.path) ?? TransactionLayout.recognizes($0.name)
+            }) else {
                 throw nativeFailure(.recoveryNeeded, "unknown transaction data", child.path)
             }
         }
     }
 
-    static func validateAncestors(_ journal: Journal, store: any StateStore, directory: ResourcePath) throws {
-        let resource = journal.resource
-        let current = try journalAncestors(destination: resource.destination, directory: directory)
-        let retained = journal.ancestors.filter { current.contains($0) || !contains(directory, $0.path) }
-        guard current == retained else {
-            throw nativeFailure(.concurrentChange, "resource ancestor changed", resource.destination)
+    private static func entryPaths(_ journal: JournalRecord, directory: ResourcePath) throws -> Set<ResourcePath> {
+        let created = try (journal.container?.created ?? []).indices.map {
+            try TransactionLayout.createdDirectory(directory, index: $0)
         }
+        return try Set(journal.moves(directory).flatMap { [$0.stage, $0.vault] } + created)
+    }
+
+    static func requireAncestors(
+        _ journal: JournalRecord, directory: ResourcePath, settled: Bool = false,
+    ) throws {
+        let destination = journal.resource.destination
+        var subtrees: [ResourcePath] = []
+        var created: Set<ResourcePath> = []
+        if !settled, let container = journal.container {
+            subtrees = try container.changes.map { try appendPath(destination, $0.path) }
+            created = try createdAncestors(container, directory: directory)
+        }
+        let current = try Set(journalAncestors(destination: destination, directory: directory, subtrees: subtrees)
+            .filter { !created.contains($0.path) })
+        let retained = Set(journal.ancestors.filter {
+            current.contains($0) ||
+                !(contains(directory, $0.path) || (settled && contains(destination, $0.path)))
+        })
+        guard current == retained else {
+            throw nativeFailure(.concurrentChange, "resource ancestor changed", destination)
+        }
+    }
+
+    static func validateAncestors(
+        _ journal: JournalRecord, store: any StateStore, directory: ResourcePath, settled: Bool = false,
+    ) throws {
+        try requireAncestors(journal, directory: directory, settled: settled)
         try ensurePrivateStorage(directory)
-        let conflicts = try ResourceAdmission.hierarchyConflicts(
-            ResourceAdmission.checkedAuthority(resource), store: store, wholeTree: resource.kind != .document,
-        )
+        guard !settled || journal.resource.kind != .skillContainer else { return }
+        let conflicts: [ResourcePath] = switch journal {
+        case let .resource(journal):
+            try ResourceAdmission.hierarchyConflicts(
+                ResourceAdmission.checkedAuthority(journal.resource), store: store,
+                wholeTree: journal.resource.kind != .document,
+            )
+        case let .container(journal):
+            try ResourceAdmission.fences(
+                journal.resource, store: store, selectors: journal.changes.map(\.path),
+            )
+        }
         if let first = conflicts.first {
             throw nativeFailure(.conflict, "resource hierarchy reservation changed", first)
         }
@@ -363,11 +452,15 @@ extension ResourceTransaction {
 
     static func removeDirectories(_ directory: ResourcePath, ignoringFailures: Bool) throws {
         for path in try TransactionLayout.directories(directory).dropFirst() + [directory] {
-            guard try NativeFilesystem.withName(path.platformBytes, { Darwin.rmdir($0) }) != 0 else { continue }
-            let code = errno
-            if code != ENOENT, !ignoringFailures {
-                throw nativeIO(code, path: path)
-            }
+            try removeDirectory(path, ignoringFailures: ignoringFailures)
+        }
+    }
+
+    private static func removeDirectory(_ path: ResourcePath, ignoringFailures: Bool) throws {
+        guard try NativeFilesystem.withName(path.platformBytes, { Darwin.rmdir($0) }) != 0 else { return }
+        let code = errno
+        if code != ENOENT, !ignoringFailures {
+            throw nativeIO(code, path: path)
         }
     }
 
@@ -392,7 +485,7 @@ extension ResourceTransaction {
         var result = stat()
         guard try NativeFilesystem.withName(path.platformBytes, { lstat($0, &result) }) == 0 else {
             let code = errno
-            guard code == ENOENT else { throw nativeIO(code, path: path) }
+            guard code == ENOENT || code == ENOTDIR else { throw nativeIO(code, path: path) }
             return nil
         }
         return result
@@ -415,7 +508,7 @@ extension ResourceTransaction {
     }
 
     private static func matching(
-        _ preparation: Preparation?, journal: Journal, store: any StateStore,
+        _ preparation: Preparation?, journal: JournalRecord, store: any StateStore,
     ) throws -> Preparation {
         guard let preparation, preparation.resource == journal.resource,
               preparation.transactionID == journal.receipt.transactionID
@@ -425,11 +518,11 @@ extension ResourceTransaction {
         return preparation
     }
 
-    private static func contains(_ directory: ResourcePath, _ path: ResourcePath) -> Bool {
+    static func contains(_ directory: ResourcePath, _ path: ResourcePath) -> Bool {
         path == directory || path.platformBytes.starts(with: directory.platformBytes + [47])
     }
 
-    private static func children(_ directory: ResourcePath) throws -> [(name: [UInt8], path: ResourcePath)] {
+    static func children(_ directory: ResourcePath) throws -> [(name: [UInt8], path: ResourcePath)] {
         let raw = try NativeFilesystem.withName(directory.platformBytes) {
             Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
@@ -454,11 +547,37 @@ package enum TransactionLayout {
         try appendPath(directory, staging)
     }
 
+    package static func backupDirectory(_ directory: ResourcePath) throws -> ResourcePath {
+        try appendPath(directory, backup)
+    }
+
     package static func directories(_ directory: ResourcePath) throws -> [ResourcePath] {
-        try [directory, stagingDirectory(directory), appendPath(directory, backup)]
+        try [directory, stagingDirectory(directory), backupDirectory(directory)]
     }
 
     package static func resources(_ directory: ResourcePath) throws -> (staged: ResourcePath, backup: ResourcePath) {
         try (appendPath(directory, "\(staging)/\(resource)"), appendPath(directory, "\(backup)/\(resource)"))
+    }
+
+    package static func subtrees(
+        _ directory: ResourcePath, index: Int,
+    ) throws -> (staged: ResourcePath, backup: ResourcePath) {
+        try (appendPath(directory, "\(staging)/subtree-\(index)"), appendPath(directory, "\(backup)/subtree-\(index)"))
+    }
+
+    package static func createdDirectory(_ directory: ResourcePath, index: Int) throws -> ResourcePath {
+        try appendPath(directory, "\(staging)/directory-\(index)")
+    }
+
+    package static func recognizes(_ name: [UInt8]) -> Bool {
+        if name == Array(resource.utf8) {
+            return true
+        }
+        return ["subtree-", "directory-"].contains { prefix in
+            let digits = name.dropFirst(prefix.utf8.count)
+            return name.starts(with: prefix.utf8) && !digits.isEmpty && digits
+                .allSatisfy { (48 ... 57).contains($0) } &&
+                (digits.count == 1 || digits.first != 48)
+        }
     }
 }

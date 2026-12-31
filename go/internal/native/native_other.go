@@ -46,6 +46,11 @@ func TransactionEntries(destination string) ([]string, error) {
 	return nil, unsupported(destination)
 }
 
+// SubtreeTransactionEntries reports that tree traversal is unsupported on this platform.
+func SubtreeTransactionEntries(root string, _ []string) ([]string, error) {
+	return nil, unsupported(root)
+}
+
 // ManagedSpelling reports that management storage checks are unsupported on this platform.
 func ManagedSpelling(stateRoot string) error {
 	return unsupported(stateRoot)

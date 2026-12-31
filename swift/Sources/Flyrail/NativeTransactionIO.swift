@@ -69,6 +69,31 @@ package enum NativeTransactionIO {
         try NativeObservation.requireRevision(destination, revision)
     }
 
+    package static func removeRecordedDirectory(_ root: ResourcePath, node: Node) throws {
+        let path = try node.path.isEmpty ? root : appendPath(root, node.path)
+        guard let parent = try recordedDirectory(root, node: node) else { return }
+        let status = try NativeFilesystem.withName(parent.name) {
+            unlinkat(parent.descriptor.raw, $0, AT_REMOVEDIR)
+        }
+        guard status != 0 else { return }
+        let code = errno
+        guard [ENOENT, ENOTEMPTY, EEXIST, ENOTDIR].contains(code) else { throw nativeIO(code, path: path) }
+    }
+
+    package static func recordedDirectory(_ root: ResourcePath, node: Node) throws -> NativeParent? {
+        let path = try node.path.isEmpty ? root : appendPath(root, node.path)
+        do {
+            guard let parent = try NativeFilesystem.parent(path),
+                  let metadata = try NativeFilesystem.metadata(parent.descriptor.raw, name: parent.name, path: path),
+                  metadata.st_mode & S_IFMT == S_IFDIR,
+                  try NativeObservation.directory(parent, relative: node.path) == node
+            else { return nil }
+            return parent
+        } catch let error as TargetError where error.code == .unsafePath || error.code == .unsupported {
+            return nil
+        }
+    }
+
     package static func destroy(_ path: ResourcePath, revision: Revision, seam: NativeTransactionSeam = .none) throws {
         for count in stride(from: revision.nodes.count, through: 1, by: -1) {
             let prefix = try Revision(nodes: Array(revision.nodes.prefix(count)))

@@ -1,6 +1,6 @@
 # Installation, update, and removal
 
-[Planning and applying](#planning-and-applying) · [Results and errors](#results-and-errors) · [AbortSignal](#abortsignal) · [Lock timeouts](#lock-timeouts) · [Ownership and replacement](#ownership-and-replacement) · [Filesystem boundary](#filesystem-boundary) · [Process lifecycle](#process-lifecycle)
+[Planning and applying](#planning-and-applying) · [Results and errors](#results-and-errors) · [AbortSignal](#abortsignal) · [Lock timeouts](#lock-timeouts) · [Ownership and replacement](#ownership-and-replacement) · [Skills beside other content](#skills-beside-other-content) · [Filesystem boundary](#filesystem-boundary) · [Process lifecycle](#process-lifecycle)
 
 Flyrail synchronizes an immutable `Bundle` and an explicit `RenderedBundle` into
 a logical `InstallationTarget`, backed by the application's `DirectoryStore` or
@@ -160,6 +160,18 @@ Removal needs only the bundle id and the index. Intact created and adopted
 claims are removed, takeovers are restored and foreign content survives.
 Authority records are permanent within a store, so keep the store's location
 out of disposable configuration.
+
+## Skills beside other content
+
+Installing, updating or removing a skill writes only that skill's directory.
+Other entries in the same skills directory keep their content, identity and
+modification time, and can be links: Flyrail never follows them. A link at the
+selected skill, inside it or between it and the skills directory is refused with
+`unsafe_path`, and so is an entry whose name differs from a selected one only in
+case or Unicode form. This holds for `Target` skills directories and for the `skills/`
+of a Loadout source. The
+[Rust lifecycle guide](../../rust/docs/lifecycle.md#skills-beside-other-content)
+covers created directories, recovery and interrupted operations of older versions.
 
 ## Filesystem boundary
 

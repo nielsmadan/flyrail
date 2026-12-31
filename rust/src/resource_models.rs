@@ -4,7 +4,7 @@ use crate::editors::{Disposition, DocumentProvenance, OwnedSelection, content_cl
 use crate::json::Json;
 use crate::validation::{validate_identifier, validate_relative_path, validate_version};
 use crate::values::ValueError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
@@ -275,6 +275,24 @@ impl Node {
     pub fn security(&self) -> &[u8] {
         &self.security
     }
+}
+
+pub fn outermost(selectors: &[String]) -> Vec<String> {
+    let ordered = selectors.iter().collect::<BTreeSet<_>>();
+    ordered
+        .iter()
+        .filter(|selector| {
+            !ordered
+                .iter()
+                .any(|other| selector.starts_with(&format!("{other}/")))
+        })
+        .map(|selector| (*selector).clone())
+        .collect()
+}
+
+pub fn within(path: &str, selector: &str) -> bool {
+    path.strip_prefix(selector)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

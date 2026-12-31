@@ -18,10 +18,11 @@ private func exists(_ path: ResourcePath) -> Bool {
 }
 
 private func stageFixture(
-    _ name: String, item: JSONValue, journal: Journal, store: any StateStore, root: NativeTestRoot,
+    _ name: String, item: JSONValue, record: JournalRecord, store: any StateStore, root: NativeTestRoot,
 ) throws {
+    let journal = try #require(record.whole)
     let path = journal.resource.destination
-    let directory = try ResourceTransaction.transactionDirectory(journal, store: store)
+    let directory = try ResourceTransaction.transactionDirectory(record, store: store)
     let (staged, backup) = try TransactionLayout.resources(directory)
     switch name {
     case "prepared", "ownership-only-adoption":
@@ -29,7 +30,7 @@ private func stageFixture(
     case "backup-moved":
         try NativeTransactionIO.move(path, to: backup, revision: journal.backup)
     case "receipt-committed", "committed-foreign-edit":
-        try ResourceTransaction.publish(journal, store: store)
+        try ResourceTransaction.publish(record, store: store)
         if name == "committed-foreign-edit" {
             try fixtureBytes(item, "observed", "resource").write(to: URL(fileURLWithPath: path.displayString))
         }
@@ -84,7 +85,7 @@ func nativeSharedTransactionFixturesDriveGuardedRecovery() throws {
         ])
         let plan = try storePlan(ref, store: store, after: after, previous: previous)
         let journal = try ResourceTransaction.prepare(plan, store: store)
-        try stageFixture(name, item: item, journal: journal, store: store, root: root)
+        try stageFixture(name, item: item, record: journal, store: store, root: root)
 
         let expected = try stateField(item, "expected")
         if try stateText(stateField(expected, "status")) == "INCOMPLETE" {
