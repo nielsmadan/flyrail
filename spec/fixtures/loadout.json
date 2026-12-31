@@ -1,5 +1,5 @@
 {
-  "compatibility_revision": "057725af7b7c3d162addc88c843fb17b8805429a",
+  "compatibility_revision": "bf3b792cee4837163b8e7884ef413020573917d1",
   "discovery": [
     {
       "name": "absent",
@@ -247,6 +247,241 @@
         "claude",
         "codex"
       ]
+    },
+    {
+      "name": "skill-policy-harnesses",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['claude']\nrender = false\n"
+      },
+      "status": "available",
+      "profile": "default",
+      "chain": [
+        "setup/loadout.toml"
+      ],
+      "sources": [
+        "local"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "skill-policy-legacy-agents",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['claude']\nrender = false\n"
+      },
+      "status": "available",
+      "profile": "default",
+      "chain": [
+        "setup/loadout.toml"
+      ],
+      "sources": [
+        "local"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "skill-policy-mixed-generations",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.one]\nagents = ['claude']\n[skills.two]\nharnesses = ['codex']\n"
+      },
+      "status": "available",
+      "profile": "default",
+      "chain": [
+        "setup/loadout.toml"
+      ],
+      "sources": [
+        "local"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "skill-policy-without-selection",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.one]\nrender = false\n[skills.two]\nname = 'renamed'\n"
+      },
+      "status": "available",
+      "profile": "default",
+      "chain": [
+        "setup/loadout.toml"
+      ],
+      "sources": [
+        "local"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "skill-policy-both-spellings",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['claude']\nharnesses = ['claude']\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-empty",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-harnesses-not-an-array",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = 'claude'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-harnesses-duplicate",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['claude', 'claude']\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-harnesses-inactive",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['pi']\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-not-text",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = true\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-invalid-characters",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = 're view'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-trailing-newline",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = \"view\\n\"\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-local-suffix",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = 'view.local'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-repeats-itself",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = 'other'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-assigned-twice",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.one]\nname = 'view'\n[skills.two]\nname = 'view'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-taken-by-a-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.one]\nname = 'two'\n[skills.two]\nrender = false\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-inherits-both-spellings",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\nprofile = 'work'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['claude']\n",
+        "setup/work.toml": "extends = 'default'\n[skills.other]\nharnesses = ['claude']\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-replaces-inherited-spelling",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\nprofile = 'work'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['claude']\n",
+        "setup/work.toml": "extends = 'default'\nremove = ['skills.other.agents']\n[skills.other]\nharnesses = ['claude']\n"
+      },
+      "status": "available",
+      "profile": "work",
+      "chain": [
+        "setup/work.toml",
+        "setup/loadout.toml"
+      ],
+      "sources": [
+        "local"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "skill-policy-emptied-by-remove",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\nprofile = 'work'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['claude']\n",
+        "setup/work.toml": "extends = 'default'\nremove = ['skills.other.agents']\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
+    },
+    {
+      "name": "skill-policy-name-clash-across-profiles",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\nprofile = 'work'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['claude']\n",
+        "setup/work.toml": "extends = 'default'\n[skills.one]\nname = 'other'\n"
+      },
+      "status": "invalid",
+      "code": "invalid-manifest"
     }
   ],
   "mcp_previews": [
@@ -365,6 +600,74 @@
         "opencode"
       ],
       "code": null
+    }
+  ],
+  "skill_lifecycles": [
+    {
+      "name": "no-other-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n"
+      },
+      "harnesses": [
+        "claude"
+      ],
+      "updated_harnesses": [
+        "claude",
+        "codex"
+      ],
+      "code": null,
+      "installed": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n",
+      "updated": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills]\n[skills.review]\nharnesses = [\"claude\", \"codex\"]\nrender = false\n"
+    },
+    {
+      "name": "current-user-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['codex'] # keep\n"
+      },
+      "harnesses": [
+        "claude"
+      ],
+      "updated_harnesses": [
+        "claude",
+        "codex"
+      ],
+      "code": null,
+      "installed": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['codex'] # keep\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n",
+      "updated": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nharnesses = ['codex'] # keep\n[skills.review]\nharnesses = [\"claude\", \"codex\"]\nrender = false\n"
+    },
+    {
+      "name": "legacy-user-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['codex'] # keep\n"
+      },
+      "harnesses": [
+        "claude"
+      ],
+      "updated_harnesses": [
+        "claude",
+        "codex"
+      ],
+      "code": null,
+      "installed": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['codex'] # keep\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n",
+      "updated": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nagents = ['codex'] # keep\n[skills.review]\nharnesses = [\"claude\", \"codex\"]\nrender = false\n"
+    },
+    {
+      "name": "alias-takes-the-skill-name",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n[skills.other]\nname = 'review'\n"
+      },
+      "harnesses": [
+        "claude"
+      ],
+      "updated_harnesses": [
+        "claude",
+        "codex"
+      ],
+      "code": "source-collision"
     }
   ]
 }

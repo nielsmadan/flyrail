@@ -58,6 +58,7 @@ LEGACY_RENDERERS = {
     **{f"{name}-plugins": (name, "plugins") for name in ("claude", "codex", "droid", "pi")},
 }
 _KEY = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')"""
+_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _FIELD = {"instructions": "order", "hooks": "hooks"}
 _NAMED_TABLES = {"instructions", "permissions", "skills"}
 _RESERVED = _NAMED_TABLES | {"source", "extends", "remove", "all"}
@@ -107,8 +108,7 @@ class LoadoutHarness:
 @dataclass(frozen=True, slots=True)
 class SkillPolicy:
     name: str
-    agents: tuple[str, ...]
-    render: bool
+    alias: str | None
     declarations: tuple[Path, ...]
 
 
@@ -444,6 +444,15 @@ def _paths(block: dict[str, object], file: Path, claimed: set[str]) -> int:
     return len(outputs) + int(output is not None)
 
 
+def _is_alias(value: object, name: str) -> bool:
+    return (
+        isinstance(value, str)
+        and _ALIAS.fullmatch(value) is not None
+        and not value.endswith(".local")
+        and value != name
+    )
+
+
 def load_manifest(root: Path, profile: str, home: Path, inputs: Inputs) -> Manifest:
     merged, chain, legacy_profile = _read_chain(root, profile, inputs)
     data, origins = merged.values, merged.origins
@@ -578,14 +587,18 @@ def load_manifest(root: Path, profile: str, home: Path, inputs: Inputs) -> Manif
     policies = []
     for name, raw in sorted(_table(data.get("skills", {}), file, "skills").items()):
         block = _table(raw, file, f"skills.{name}")
-        agents = strings(block.get("agents"), file, f"skills.{name}.agents")
+        selection = "agents" if "agents" in block else "harnesses"
+        agents = strings(block.get(selection, []), file, f"skills.{name}.{selection}")
         render = block.get("render", True)
+        alias = block.get("name")
         if (
             not name
             or name in {".", ".."}
             or any(char in name for char in "/\\\0")
-            or set(block) - {"agents", "render"}
+            or not block
+            or set(block) - {selection, "render", "name"}
             or not isinstance(render, bool)
+            or ("name" in block and not _is_alias(alias, name))
             or len(agents) != len(set(agents))
             or any(
                 agent not in HARNESS_NAMES or "skills" not in harnesses.get(Agent(agent), ())
@@ -594,7 +607,10 @@ def load_manifest(root: Path, profile: str, home: Path, inputs: Inputs) -> Manif
         ):
             raise LoadoutFailure("invalid-manifest", f"Invalid skill policy for {name!r}", file)
         declarations = tuple(sorted({origins["skills", name, key] for key in block}))
-        policies.append(SkillPolicy(name, agents, render, declarations))
+        policies.append(SkillPolicy(name, cast("str | None", alias), declarations))
+    aliases = [policy.alias for policy in policies if policy.alias is not None]
+    if len(aliases) != len(set(aliases)) or set(aliases) & {policy.name for policy in policies}:
+        raise LoadoutFailure("invalid-manifest", "Skill policies assign a name twice", file)
     return Manifest(
         root,
         profile,

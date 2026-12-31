@@ -38,11 +38,13 @@ from flyrail import (
     OperationStatus,
     Platform,
     SkillArtifact,
+    StructuredContent,
     SupportAsset,
     Surface,
     TargetScope,
     TreeContent,
     _lifecycle,
+    _loadout_render,
     _resource_transaction,
     apply_loadout,
     discover_loadout,
@@ -174,7 +176,10 @@ def test_loadout_install_repeat_upgrade_and_remove_after_registration_changes(
     assert selection == parsed_manifest["codex"]["instructions"][0]
     name = selection.removeprefix("local/")
     assert (source / "instructions" / f"{name}.md").read_text() == "Review changes."
-    assert parsed_manifest["skills"]["review"] == {"agents": ["claude", "codex"], "render": False}
+    assert parsed_manifest["skills"]["review"] == {
+        "harnesses": ["claude", "codex"],
+        "render": False,
+    }
     assert (source / "skills/review/assets/input.bin").read_bytes() == b"\0\xff"
     assert tomllib.loads((source / "mcp.toml").read_text()) == {
         "review-http": {
@@ -562,6 +567,122 @@ def test_shared_mcp_preview_cases(case: dict[str, Any], tmp_path: Path) -> None:
     assert plan.applicable == (case["code"] is None)
     assert (plan.diagnostic.code if plan.diagnostic else None) == case["code"]
     assert (root / "setup/loadout.toml").read_text() == case["files"]["setup/loadout.toml"]
+
+
+def review_skill(version: str = "1") -> Bundle:
+    document = b"---\nname: review\ndescription: Review\n---\n"
+    return Bundle.from_artifacts(
+        BundleIdentity("toolbox", version),
+        [SkillArtifact("skill", "review", TreeContent([BundleEntry("SKILL.md", document)]))],
+    )
+
+
+@pytest.mark.parametrize("case", VECTORS["skill_lifecycles"], ids=lambda item: item["name"])
+@pytest.mark.integration
+def test_shared_skill_lifecycles(case: dict[str, Any], tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    for name, text in case["files"].items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.replace("{root}", str(root)))
+    manifest = root / "setup/loadout.toml"
+    original = manifest.read_text()
+    store = DirectoryStore(root / "state")
+
+    def plan(harnesses: list[str]) -> LoadoutPreview:
+        chosen = choose(root / "home", *(Agent(name) for name in harnesses))
+        return preview_loadout(review_skill(), chosen, store, platform=Platform.LINUX)
+
+    first = plan(case["harnesses"])
+    assert (first.diagnostic.code if first.diagnostic else None) == case["code"]
+    if case["code"] is not None:
+        return
+    for harnesses, expected in (
+        (case["harnesses"], case["installed"]),
+        (case["updated_harnesses"], case["updated"]),
+    ):
+        assert apply_loadout(plan(harnesses)).lifecycle.status is OperationStatus.APPLIED
+        assert manifest.read_text() == expected
+    removal = preview_loadout_removal("toolbox", first.location, store)
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert manifest.read_text() == original
+
+
+@pytest.fixture
+def legacy_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, LoadoutPreview]:
+    home, source, _ = setup_files(tmp_path, MANIFEST)
+    structured = _loadout_render._structured
+
+    def legacy(path: tuple[str, ...], value: object, **options: Any) -> StructuredContent:
+        if isinstance(value, dict) and "harnesses" in value:
+            value = {"agents": value["harnesses"], "render": value["render"]}
+        return structured(path, value, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_loadout_render, "_structured", legacy)
+        plan = preview_loadout(
+            review_skill(),
+            choose(home, Agent.CLAUDE),
+            DirectoryStore(tmp_path / "state"),
+            platform=Platform.LINUX,
+        )
+        assert apply_loadout(plan).lifecycle.status is OperationStatus.APPLIED
+    assert skill_policy(source) == {"agents": ["claude"], "render": False}
+    return source, plan
+
+
+def skill_policy(source: Path) -> object:
+    return tomllib.loads((source / "loadout.toml").read_text())["skills"]["review"]
+
+
+def reinstall(tmp_path: Path, *, replace_modified: bool = False) -> OperationStatus:
+    plan = preview_loadout(
+        review_skill(),
+        choose(tmp_path.resolve() / "home", Agent.CLAUDE),
+        DirectoryStore(tmp_path / "state"),
+        platform=Platform.LINUX,
+        replace_modified=replace_modified,
+    )
+    return apply_loadout(plan).lifecycle.status
+
+
+@pytest.mark.integration
+def test_reinstalling_migrates_an_owned_legacy_skill_policy(
+    tmp_path: Path, legacy_policy: tuple[Path, LoadoutPreview]
+) -> None:
+    source, plan = legacy_policy
+    assert reinstall(tmp_path) is OperationStatus.APPLIED
+    assert skill_policy(source) == {"harnesses": ["claude"], "render": False}
+    removal = preview_loadout_removal("toolbox", plan.location, DirectoryStore(tmp_path / "state"))
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert (source / "loadout.toml").read_text() == MANIFEST
+
+
+@pytest.mark.integration
+def test_removal_retires_an_owned_legacy_skill_policy(
+    tmp_path: Path, legacy_policy: tuple[Path, LoadoutPreview]
+) -> None:
+    source, plan = legacy_policy
+    removal = preview_loadout_removal("toolbox", plan.location, DirectoryStore(tmp_path / "state"))
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert (source / "loadout.toml").read_text() == MANIFEST
+
+
+@pytest.mark.integration
+def test_a_hand_renamed_legacy_skill_policy_needs_replacement_approval(
+    tmp_path: Path, legacy_policy: tuple[Path, LoadoutPreview]
+) -> None:
+    source, plan = legacy_policy
+    manifest = source / "loadout.toml"
+    manifest.write_text(manifest.read_text().replace("agents = ", "harnesses = "))
+    store = DirectoryStore(tmp_path / "state")
+    blocked = apply_loadout(preview_loadout_removal("toolbox", plan.location, store)).lifecycle
+    assert blocked.status is OperationStatus.FAILED
+    assert reinstall(tmp_path) is OperationStatus.FAILED
+    assert reinstall(tmp_path, replace_modified=True) is OperationStatus.APPLIED
+    removal = preview_loadout_removal("toolbox", plan.location, store)
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert manifest.read_text() == MANIFEST
 
 
 @pytest.mark.parametrize(

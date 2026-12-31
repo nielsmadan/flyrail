@@ -25,6 +25,11 @@ package func loadoutProfileFile(_ root: ResourcePath, _ profile: String) throws 
     return try appendPath(root, profile == "default" ? "loadout.toml" : profile + ".toml")
 }
 
+private func isLoadoutAlias(_ value: String) -> Bool {
+    value.range(of: "\\A[A-Za-z0-9][A-Za-z0-9_.-]*\\z", options: .regularExpression) != nil
+        && !value.hasSuffix(".local")
+}
+
 package func loadoutText(_ value: SemanticValue?) -> String? {
     if case let .scalar(.text(text)) = value {
         return text
@@ -272,6 +277,7 @@ package struct LoadoutManifest: Sendable {
     let harnesses: [LoadoutHarness]
     let selectors: [LoadoutSelector]
     let policies: [String: Set<ResourcePath>]
+    let skillAliases: Set<String>
     let customRoutes: Set<LoadoutSlice>
 
     static func read(
@@ -302,9 +308,10 @@ package struct LoadoutManifest: Sendable {
         }
         let sources = try loadoutSources(merge.data["source"], root: root, home: home,
                                          file: merge.provenance[["source"]] ?? file, inputs: &inputs)
-        let policies = try targets.policies()
+        let (policies, skillAliases) = try targets.policies()
         return Self(chain: layers.map(\.0), sources: sources, harnesses: harnesses,
-                    selectors: targets.selectors, policies: policies, customRoutes: targets.custom)
+                    selectors: targets.selectors, policies: policies, skillAliases: skillAliases,
+                    customRoutes: targets.custom)
     }
 }
 
@@ -501,13 +508,18 @@ private struct LoadoutTargets {
         }
     }
 
-    func policies() throws -> [String: Set<ResourcePath>] {
+    func policies() throws -> ([String: Set<ResourcePath>], aliases: Set<String>) {
         var result: [String: Set<ResourcePath>] = [:]
+        var aliases: Set<String> = []
         for (name, entry) in try loadoutTable(merged.data["skills"], file, "skills") {
             let block = try loadoutTable(entry, file, "skills." + name)
-            let agents = try loadoutStrings(block["agents"], file, "skill agents")
+            let selection = block["agents"] == nil ? "harnesses" : "agents"
+            let agents = try block[selection].map { try loadoutStrings($0, file, "skill " + selection) } ?? []
+            let alias = loadoutText(block["name"])
             let render = block["render"] ?? .scalar(.boolean(true))
-            guard Set(block.keys).isSubset(of: ["agents", "render"]), case .scalar(.boolean) = render,
+            guard !block.isEmpty, (alias == nil) == (block["name"] == nil),
+                  alias.map({ isLoadoutAlias($0) && !exactTextEqual($0, name) && !aliases.contains($0) }) ?? true,
+                  Set(block.keys).isSubset(of: [selection, "render", "name"]), case .scalar(.boolean) = render,
                   !["", ".", ".."].contains(name), !name.contains("/"), !name.contains("\\"), !name.utf8.contains(0),
                   Set(agents).count == agents.count,
                   agents.allSatisfy({ name in
@@ -517,7 +529,13 @@ private struct LoadoutTargets {
                 throw LoadoutDiagnostic("invalid-manifest", "Invalid skill policy for \(name)", file)
             }
             result[name] = Set(block.keys.compactMap { merged.provenance[["skills", name, $0]] })
+            if let alias {
+                aliases.insert(alias)
+            }
         }
-        return result
+        guard !result.keys.contains(where: { name in aliases.contains { exactTextEqual($0, name) } }) else {
+            throw LoadoutDiagnostic("invalid-manifest", "Skill policies assign a name twice", file)
+        }
+        return (result, aliases)
     }
 }

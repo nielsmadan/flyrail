@@ -568,6 +568,7 @@ type loadoutRoutes struct {
 	harnesses []LoadoutHarness
 	selectors []LoadoutSelector
 	policies  map[string][]string
+	aliases   map[string]bool
 	custom    map[loadoutSlice]bool
 }
 
@@ -828,45 +829,73 @@ func loadoutSettingsReaders(agent Agent) []string {
 	}
 }
 
-func loadoutSkillPolicies(routes loadoutRoutes, merged loadoutMerge, file string) (map[string][]string, error) {
+func loadoutSkillPolicies(routes loadoutRoutes, merged loadoutMerge, file string) (map[string][]string, map[string]bool, error) {
 	table, err := toLoadoutTable(merged.data["skills"], file, "skills")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result := map[string][]string{}
+	aliases := map[string]bool{}
 	for name, value := range table {
 		block, err := toLoadoutTable(value, file, "skills."+name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		agents, err := loadoutStrings(block["agents"], file, "skill agents", "invalid-manifest")
-		if err != nil {
-			return nil, err
+		selection := "harnesses"
+		if _, legacy := block["agents"]; legacy {
+			selection = "agents"
+		}
+		var agents []string
+		if value, declared := block[selection]; declared {
+			agents, err = loadoutStrings(value, file, "skill "+selection, "invalid-manifest")
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		invalid := func() error { return loadoutIssue("invalid-manifest", "Invalid skill policy for "+name, file) }
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
-			return nil, invalid()
+		if len(block) == 0 || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+			return nil, nil, invalid()
 		}
 		seen := map[string]bool{}
 		for _, name := range agents {
 			if seen[name] || !slices.ContainsFunc(routes.harnesses, func(item LoadoutHarness) bool {
 				return string(item.agent) == name && slices.Contains(item.slices, "skills")
 			}) {
-				return nil, invalid()
+				return nil, nil, invalid()
 			}
 			seen[name] = true
 		}
 		files := map[string]bool{}
 		for key, value := range block {
 			_, boolean := value.(Bool)
-			if key != "agents" && (key != "render" || !boolean) {
-				return nil, invalid()
+			alias, text := loadoutText(value)
+			switch {
+			case key == selection, key == "render" && boolean:
+			case key == "name" && text && isLoadoutAlias(alias) && alias != name && !aliases[alias]:
+				aliases[alias] = true
+			default:
+				return nil, nil, invalid()
 			}
 			files[merged.origins[strings.Join([]string{"skills", name, key}, "\x00")]] = true
 		}
 		result[name] = slices.Sorted(maps.Keys(files))
 	}
-	return result, nil
+	for alias := range aliases {
+		if _, named := result[alias]; named {
+			return nil, nil, loadoutIssue("invalid-manifest", "Skill policies assign a name twice", file)
+		}
+	}
+	return result, aliases, nil
+}
+
+func isLoadoutAlias(value string) bool {
+	for i, char := range []byte(value) {
+		alphanumeric := char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9'
+		if !alphanumeric && (i == 0 || !strings.ContainsRune("_.-", rune(char))) {
+			return false
+		}
+	}
+	return value != "" && !strings.HasSuffix(value, ".local")
 }
 
 func loadoutManifest(root, profile, home string, inputs loadoutInputs) (loadoutRoutes, []LoadoutSource, []string, error) {
@@ -900,7 +929,7 @@ func loadoutManifest(root, profile, home string, inputs loadoutInputs) (loadoutR
 		return loadoutRoutes{}, nil, nil, loadoutIssue("invalid-manifest", "No active Loadout targets in this profile", active)
 	}
 	slices.SortFunc(out.harnesses, func(a, b LoadoutHarness) int { return strings.Compare(string(a.agent), string(b.agent)) })
-	out.policies, err = loadoutSkillPolicies(out, merged, active)
+	out.policies, out.aliases, err = loadoutSkillPolicies(out, merged, active)
 	if err != nil {
 		return loadoutRoutes{}, nil, nil, err
 	}

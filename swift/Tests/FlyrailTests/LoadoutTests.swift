@@ -20,6 +20,17 @@ private struct LoadoutVector: Decodable {
 private struct LoadoutVectors: Decodable {
     let discovery: [LoadoutVector]
     let mcpPreviews: [LoadoutMCPVector]
+    let skillLifecycles: [LoadoutSkillVector]
+}
+
+private struct LoadoutSkillVector: Decodable {
+    let name: String
+    let files: [String: String]
+    let harnesses: [String]
+    let updatedHarnesses: [String]
+    let code: String?
+    let installed: String?
+    let updated: String?
 }
 
 private struct LoadoutMCPVector: Decodable {
@@ -122,6 +133,52 @@ func loadoutUsesSharedMCPPreviewVectors() throws {
         )
         #expect(plan.diagnostic?.code == vector.code, Comment(rawValue: vector.name))
         #expect(plan.applicable == (vector.code == nil), Comment(rawValue: vector.name))
+    }
+}
+
+@Test
+func loadoutUsesSharedSkillLifecycleVectors() throws {
+    let bundle = try FlyrailBundle(
+        identity: BundleIdentity(id: "toolbox", version: "1"),
+        artifacts: [.skill(SkillArtifact(id: "skill", name: "review", content: TreeContent(entries: [
+            BundleEntry(path: "SKILL.md", data: Data("---\nname: review\ndescription: Review\n---\n".utf8)),
+        ])))],
+        assets: [],
+        dependencies: [],
+    )
+    for vector in try loadoutVectors().skillLifecycles {
+        let root = try NativeTestRoot()
+        defer { try? root.cleanup() }
+        for (path, text) in vector.files {
+            try sourceFile(root, path, text)
+        }
+        func plan(_ harnesses: [String]) throws -> LoadoutPreview {
+            guard case let .available(setup) = try discoverLoadout(home: root.child("home")) else {
+                throw FlyrailValueError("Expected a usable setup for \(vector.name)")
+            }
+            let selected = try setup.select(
+                source: "local",
+                harnesses: harnesses.map { try #require(Agent(rawValue: $0)) },
+            )
+            return try previewLoadout(bundle: bundle, destination: selected, store: root.store,
+                                      options: LoadoutOptions(platform: .macOS))
+        }
+        func apply(_ plan: LoadoutPreview, _ expected: String?) throws {
+            #expect(applyLoadout(plan).lifecycle.status == .applied, Comment(rawValue: vector.name))
+            let manifest = root.url.appending(path: "setup/loadout.toml")
+            #expect(try String(contentsOf: manifest, encoding: .utf8) == expected, Comment(rawValue: vector.name))
+        }
+        let first = try plan(vector.harnesses)
+        #expect(first.diagnostic?.code == vector.code, Comment(rawValue: vector.name))
+        guard vector.code == nil else {
+            continue
+        }
+        try apply(first, vector.installed)
+        try apply(plan(vector.updatedHarnesses), vector.updated)
+        try apply(
+            previewLoadoutRemoval(bundleID: "toolbox", location: first.location, store: root.store),
+            vector.files["setup/loadout.toml"],
+        )
     }
 }
 

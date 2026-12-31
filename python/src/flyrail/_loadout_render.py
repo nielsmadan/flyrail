@@ -284,6 +284,10 @@ class SourceRender:
                         source.path / relative,
                     )
         active = self.manifest.chain[0]
+        if any(item.alias == artifact.name for item in self.manifest.policies):
+            raise self.fail(
+                "source-collision", f"A policy renames another skill to {artifact.name}", active
+            )
         policy = next((item for item in self.manifest.policies if item.name == artifact.name), None)
         declarations = (active,) if policy is None else policy.declarations
         if len(declarations) != 1:
@@ -299,7 +303,7 @@ class SourceRender:
             manifest,
             _structured(
                 ("skills", artifact.name),
-                {"agents": [str(agent) for agent in self.agents], "render": False},
+                {"harnesses": [str(agent) for agent in self.agents], "render": False},
             ),
         )
         self._write(artifact.id, Family.SKILLS, root, artifact.content, subtree=artifact.name)

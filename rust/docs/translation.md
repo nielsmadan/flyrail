@@ -93,7 +93,7 @@ defines how profile inheritance, overrides, and source order affect routing.
 
 | Bundle content | Loadout source mapping and limits |
 | --- | --- |
-| Skills | Install the authored tree and a per-skill policy for the selected harnesses with `render = false`. Loadout-filtered files and conflicting skills or overrides block the preview. |
+| Skills | Install the authored tree and a per-skill policy for the selected harnesses with `render = false`. Loadout-filtered files and conflicting skills or overrides block the preview. Installed skills need Loadout 0.13.0 or later. See [skill policies](../../spec/loadout.md#skill-policies) for older setups. |
 | Instructions | Add a bundle-qualified Markdown fragment and one member per applicable existing instruction order array. Shadowed members and unsupported selectors block the preview. |
 | MCP | Add a server table to `mcp.toml` for every configured MCP slice. Stdio supports command, arguments, and literal environment values. A working directory or stdio environment reference blocks the preview. HTTP supports a URL and an optional bearer variable name. Conflicting names in participating sources block the preview. |
 | Hooks | Use selected JSON fragments for Claude, Codex, and Cursor, and bridge modules for OpenCode and Pi. Supported events, outcomes, and runtime requirements still apply. A hook selector shared across harnesses with different protocols blocks the preview. Droid hooks are unsupported. |
