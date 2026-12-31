@@ -1,9 +1,13 @@
 # Global Loadout source installation and activation
 
-The compatibility baseline is Loadout 0.11.0 at revision
-`057725af7b7c3d162addc88c843fb17b8805429a`. An installation changes inputs
-to Loadout. The host application offers this destination and the user selects
-it. The result tells the host that Loadout sync is required.
+The compatibility baseline is Loadout 0.15.0 at revision
+`bf3b792cee4837163b8e7884ef413020573917d1`. Installing a skill needs
+Loadout 0.13.0 or later; see [skill policies](#skill-policies). Discovery refuses
+manifests with the `[servers]`, `[agents]` and `[sync]` tables or a harness outside
+Flyrail's set, such as `[antigravity]` and `[devin]`, as `unsupported-manifest`.
+
+An installation changes inputs to Loadout. The host application offers this
+destination and the user selects it. The result tells the host that Loadout sync is required.
 
 ## Discovery and selection
 
@@ -47,7 +51,8 @@ source may receive its content.
 
 - **Skills** write the named subtree under `skills/`, including authored
   assets. A skill policy selects the requested active skills harnesses and
-  sets `render = false` to preserve the authored skill. The policy is an
+  sets `render = false` to preserve the authored skill (see
+  [skill policies](#skill-policies)). The policy is an
   individually owned manifest entry. Resolve same-name offerings and overrides
   in all sources participating in the skills slice.
 - **Instructions** write one stable bundle-qualified Markdown fragment per
@@ -73,6 +78,36 @@ source may receive its content.
 - **Native artifacts** require a known source mapping for their exact scoped
   destination and content kind. Unsupported paths and Copilot report a
   capability failure before any source edits.
+
+### Skill policies
+
+Loadout 0.13.0 renamed the harness selection in `[skills.<name>]` from `agents`
+to `harnesses`. Loadout 0.11 and 0.12 accept only `agents`. Loadout 0.13 and
+later accept only `harnesses` and refuse a manifest that uses `agents`.
+
+- Discovery accepts either spelling, including different spellings in different
+  policies. A policy that has both after profile inheritance is an `invalid-manifest`.
+- A policy may omit the selection, set only `render`, or rename its skill with
+  `name`. An empty policy is an `invalid-manifest`. Installing a skill whose
+  name another policy assigns through `name` is a `source-collision`. As in
+  Loadout, a `name` uses ASCII letters, digits, `.`, `_` and `-`, starts with a
+  letter or digit, does not end in `.local`, and differs from every policy's own
+  and assigned name.
+- Flyrail always writes `harnesses`. It runs no processes, so it cannot check the
+  version of the Loadout CLI. Loadout 0.11 and 0.12 refuse the manifest after
+  a skill is installed or updated.
+- Policies that Flyrail does not own stay as they are. While one uses `agents`,
+  Loadout 0.13 and later refuse the manifest until the user renames the key. After
+  a skill is installed beside such a policy, no Loadout version accepts the
+  manifest. Upgrade Loadout, rename `agents` to `harnesses` in your own policies,
+  then install the skill and sync.
+- Applying a bundle again replaces the `agents` policy that an earlier Flyrail
+  wrote for it. Source-free removal retires that policy without an update first.
+- Renaming the key by hand in a policy that Flyrail owns counts as a user edit,
+  so update and removal report it as modified. Change the key back to `agents`,
+  or approve replacement of modified content, and apply the bundle again.
+- An earlier Flyrail cannot discover a setup that uses `harnesses`. It can still
+  remove its installations, because removal does not read the manifest's routes.
 
 ## Lifecycle
 
@@ -334,7 +369,9 @@ its own host confirmation.
 `fixtures/loadout.json` uses synthetic trees. A test substitutes its root for
 `{root}`, writes the files relative to that root, and uses `home/` as the
 explicit home. Results report portable status and diagnostic codes and paths
-relative to the test root. Diagnostic messages explain the offending path or
+relative to the test root. The `skill_lifecycles` cases install a skill, update
+its harness selection and remove it, and compare the whole manifest after each
+step. Diagnostic messages explain the offending path or
 setting. The MCP preview cases exercise disabled slices, scope, collisions,
 permission rules, and environment references across the four ports.
 
@@ -347,7 +384,7 @@ renderer.
 ```sh
 loadout_ref=.cache/loadout-interop/reference
 mkdir -p "$loadout_ref"
-git -C "$LOADOUT_CHECKOUT" archive 057725af7b7c3d162addc88c843fb17b8805429a \
+git -C "$LOADOUT_CHECKOUT" archive bf3b792cee4837163b8e7884ef413020573917d1 \
   pyproject.toml uv.lock src/loadout | tar -x -C "$loadout_ref"
 UV_CACHE_DIR="$PWD/.cache/uv/cache" UV_PYTHON_INSTALL_DIR="$PWD/.cache/uv/python" \
   timeout 240 uv sync --project "$loadout_ref" --locked --no-dev --no-install-project
@@ -359,7 +396,17 @@ timeout 900 python/.venv/bin/python spec/check_loadout_interop.py \
 
 The gate calls Loadout's `render_global` against each producer's disposable
 source and home.
-It checks generated instructions, skills, MCP, native modules and the hook
+To check an upgrade from an `agents` policy, extract an older release and pass it
+with `--upgrade-from`. Its Python producer installs first, and each selected
+producer then removes that installation and upgrades a second one:
+
+```sh
+legacy=.cache/loadout-interop/legacy
+mkdir -p "$legacy"
+git archive python-v0.7.0 python/src | tar -x -C "$legacy"
+```
+
+The gate checks generated instructions, skills, MCP, native modules and the hook
 bridge responses, followed by the rendered output after source-free removal.
 
 ### Activation vectors and driver

@@ -233,6 +233,9 @@ func (r *loadoutRender) skill(item SkillArtifact) error {
 		}
 	}
 	active := r.destination.setup.chain[0]
+	if r.destination.setup.routes.aliases[name] {
+		return loadoutIssue("source-collision", "A policy renames another skill to "+name, active)
+	}
 	manifest := active
 	if files, found := r.destination.setup.routes.policies[name]; found {
 		if len(files) != 1 {
@@ -242,7 +245,7 @@ func (r *loadoutRender) skill(item SkillArtifact) error {
 	}
 	r.impact("skills", manifest, r.destination.agents, manifest != active)
 	agents := modelList(r.destination.agents, func(agent Agent) Value { return modelText(string(agent)) })
-	policy, err := loadoutStructured([]string{"skills", name}, modelObject(field("agents", agents), field("render", Bool(false))), false)
+	policy, err := loadoutStructured([]string{"skills", name}, modelObject(field("harnesses", agents), field("render", Bool(false))), false)
 	if err != nil {
 		return err
 	}

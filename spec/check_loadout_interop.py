@@ -262,7 +262,8 @@ def flyrail_phase(mode, root, node):
         "hook_runtime": HookRuntime(node=Path(node), shell=HookShell.POSIX),
         "execution_root": root,
     }
-    for bundle_id in ("interop", "extra"):
+    bundle_ids = ("interop",) if mode == "install-interop" else ("interop", "extra")
+    for bundle_id in bundle_ids:
         bundle = Bundle.from_directory(root / bundle_id)
         agents = [
             Agent(agent)
@@ -293,7 +294,7 @@ def loadout_phase(root, snapshot):
     from loadout.machine import registered_at
     from loadout.output import Copied, FrozenFile, Merged
 
-    assert __version__ == "0.11.0", __version__
+    assert __version__ == "0.15.0", __version__
     home = root / "home"
     source = root / SOURCE
 
@@ -579,12 +580,12 @@ def run_producer(producer, args, repository, loadout, evidence, node, bun):
         fixture(root)
         bundle_fixtures(root, node)
 
-        def phase(mode, label):
+        def phase(mode, label, producer=producer, flyrail=repository):
             consumer = mode == "render"
             env = {
                 "PATH": os.environ["PATH"],
                 "PYTHONPATH": str(
-                    loadout / "src" if consumer else repository / "python/src"
+                    loadout / "src" if consumer else flyrail / "python/src"
                 ),
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
@@ -644,6 +645,14 @@ def run_producer(producer, args, repository, loadout, evidence, node, bun):
 
         phase("render", "baseline")
         verify_baseline(evidence / "baseline", installed=False)
+        if args.upgrade_from:
+            legacy = args.upgrade_from.resolve()
+            phase("install", "legacy-removable", "python", legacy)
+            phase("remove", "legacy-remove")
+            assert (root / SOURCE / "loadout.toml").read_text() == MANIFEST
+            phase("install-interop", "legacy-install", "python", legacy)
+            policy = tomllib.loads((root / SOURCE / "loadout.toml").read_text())
+            assert "agents" in policy["skills"]["review"], policy
         phase("install", "install")
         phase("render", "installed")
         installed = evidence / "installed"
@@ -1420,12 +1429,17 @@ def main():
         choices=["python", "go", "rust", "swift"],
         help="Flyrail producer to verify. Repeat for multiple producers. Defaults to Python.",
     )
-    parser.add_argument("--phase", choices=["install", "render", "remove"])
+    parser.add_argument("--phase", choices=["install", "install-interop", "render", "remove"])
     parser.add_argument("--root", type=Path)
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--flyrail-python", type=Path)
     parser.add_argument("--loadout-python", type=Path)
     parser.add_argument("--hook-tools", type=Path)
+    parser.add_argument(
+        "--upgrade-from",
+        type=Path,
+        help="Older Flyrail checkout whose Python producer installs first.",
+    )
     parser.add_argument("--check-activation-fixture", action="store_true")
     parser.add_argument("--activation-driver", type=activation_driver, action="append")
     parser.add_argument("--activation-case", action="append")

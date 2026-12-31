@@ -236,6 +236,79 @@ fn previews_use_shared_mcp_vectors() {
     }
 }
 
+#[test]
+fn skill_lifecycles_use_shared_vectors() {
+    let Some(vectors) = shared_vectors() else {
+        return;
+    };
+    let document = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("document");
+    let tree = TreeContent::new([document]).expect("tree");
+    let skill = SkillArtifact::new("skill", "review", tree).expect("skill");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Skill(skill)],
+        [],
+        [],
+    )
+    .expect("bundle");
+    for example in vectors
+        .get("skill_lifecycles")
+        .and_then(Value::as_array)
+        .expect("skill lifecycle vectors")
+    {
+        let root = Root::new("skill-lifecycle");
+        for (path, contents) in example["files"].as_object().expect("fixture files") {
+            root.write(path, contents.as_str().expect("file contents"));
+        }
+        let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+        let plan = |key: &str| {
+            let LoadoutDiscovery::Available(setup) =
+                discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context")
+            else {
+                unreachable!("fixture setup")
+            };
+            let agents = strings(example, key)
+                .iter()
+                .map(|value| Agent::from_str(value).expect("agent"))
+                .collect::<Vec<_>>();
+            let selected = setup.select("local", &agents, false).expect("destination");
+            let options = LoadoutOptions::new(Platform::Macos);
+            preview_loadout(&bundle, &selected, store.clone(), options).expect("preview")
+        };
+        let apply = |plan: &flyrail::LoadoutPreview, expected: &Value| {
+            let result = apply_loadout(plan, Duration::ZERO);
+            assert_eq!(
+                result.lifecycle().status(),
+                OperationStatus::Applied,
+                "{result:?}"
+            );
+            let manifest = fs::read_to_string(root.0.join("setup/loadout.toml")).expect("manifest");
+            assert_eq!(Some(manifest.as_str()), expected.as_str(), "{example}");
+        };
+        let first = plan("harnesses");
+        assert_eq!(
+            first.diagnostic().map(flyrail::LoadoutDiagnostic::code),
+            example["code"].as_str(),
+            "{example}"
+        );
+        if !example["code"].is_null() {
+            continue;
+        }
+        apply(&first, &example["installed"]);
+        apply(&plan("updated_harnesses"), &example["updated"]);
+        let removal = preview_loadout_removal(bundle.id(), first.location(), store.clone(), false)
+            .expect("removal");
+        let original = example
+            .pointer("/files/setup~1loadout.toml")
+            .expect("manifest");
+        apply(&removal, original);
+    }
+}
+
 fn desired(version: &str, instruction: &str) -> Bundle {
     Bundle::from_artifacts(
         BundleIdentity::new("loadout-probe", version).expect("bundle identity"),

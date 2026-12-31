@@ -32,7 +32,7 @@ Portable hooks and their runtime/ownership boundaries are specified in
 every interop driver's `write --source` must reject before touching the store.
 The Python, Rust, Swift and Go interop drivers, and the harness that compares
 them, are described under "Interop drivers" in [porting guidance](porting.md#interop-drivers).
-`fixtures/loadout.json` supplies the global registration, profile and MCP preview vectors.
+`fixtures/loadout.json` supplies the global registration, profile, MCP preview and skill lifecycle vectors.
 `fixtures/loadout-activation.json` defines activation records, retained ownership and
 interrupted publication and cleanup scenarios. The [activation driver](loadout.md#activation-vectors-and-driver)
 checks independent implementations and sequential continuation in one store.

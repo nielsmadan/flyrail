@@ -1,7 +1,8 @@
 # Installing into global Loadout
 
 Offer an existing global Loadout setup as a destination the user can select.
-Flyrail supports the Loadout 0.11.0 source format. The app or user runs `loadout sync`
+Flyrail is checked against Loadout 0.15.0. Installed skills need Loadout 0.13.0 or
+later; `spec/loadout.md` in the repository covers older setups. The app or user runs `loadout sync`
 after source installation or removal to update generated harness configuration.
 
 ## Discover, choose, and install

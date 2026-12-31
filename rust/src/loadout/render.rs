@@ -406,6 +406,13 @@ impl<'a> Rendering<'a, '_> {
                 ));
             }
         }
+        if self.destination.setup.manifest.skill_aliases.contains(name) {
+            return Err(LoadoutDiagnostic::at(
+                "source-collision",
+                format!("A policy renames another skill to {name}"),
+                self.active_file(),
+            ));
+        }
         let path = if let Some(files) = self.destination.setup.manifest.skill_policies.get(name) {
             if files.len() != 1 {
                 return Err(self.fail(
@@ -429,7 +436,7 @@ impl<'a> Rendering<'a, '_> {
         let policy_id = id(&["skill-policy", artifact.id()]);
         let policy = ObjectValue::from_pairs([
             (
-                "agents",
+                "harnesses",
                 Value::from(ArrayValue::new(
                     self.destination
                         .agents

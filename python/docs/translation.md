@@ -117,14 +117,14 @@ an agent. Current registration does not prove the host loaded it.
 
 ## Global Loadout source mappings
 
-The Loadout destination targets the source format in Loadout 0.11.0. Planning
+The Loadout destination is checked against Loadout 0.15.0. Planning
 uses the active profile's enabled harness slices and the selected source's
 `use` filter. Preview rejects disabled slices, unsupported mappings, and
 collisions across participating sources before making any source edits.
 
 | Bundle content | Loadout mapping and limits |
 | --- | --- |
-| Skills | `skills/<name>/` holds authored files and assets. The profile's skill policy selects the requested harnesses and sets `render = false`. Competing skills, overrides and files that Loadout would filter out are refused. |
+| Skills | `skills/<name>/` holds authored files and assets. The profile's skill policy selects the requested harnesses and sets `render = false`. Competing skills, overrides and files that Loadout would filter out are refused. Installed skills need Loadout 0.13.0 or later. See [skill policies](../../spec/loadout.md#skill-policies) for older setups. |
 | Instructions | Stable bundle-qualified fragments in `instructions/` are appended by `source/fragment` to existing selector arrays, preserving order and substitutions. Shared `[all]` and legacy `instructions.<name>.order` selectors are supported. Shadowed entries are refused. |
 | MCP | `mcp.toml` has one named table per server. Stdio uses command, arguments, and literal environment values. HTTP supports a URL and an optional bearer environment variable name (`auth_env_var`). Stdio cwd, stdio `EnvRef`, and literals that an affected harness would interpret as interpolation are refused. Each definition reaches every configured MCP slice. |
 | Hooks | Claude, Codex and Cursor use JSON fragments selected by their hook arrays. OpenCode and Pi use bridge modules through `module-config`. Shared hook arrays and scalar hook selectors are refused. The ordinary runtime and protocol restrictions still apply. |

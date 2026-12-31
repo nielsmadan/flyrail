@@ -200,6 +200,9 @@ package struct LoadoutSourceRender {
                 )
             }
         }
+        guard !destination.setup.manifest.skillAliases.contains(name) else {
+            throw problem("source-collision", "A policy renames another skill to \(name)", activeFile)
+        }
         let paths = destination.setup.manifest.policies[name] ?? [activeFile]
         guard paths.count == 1, let file = paths.first else {
             throw problem("skill-policy", "Split declarations control skill \(name)")
@@ -207,7 +210,7 @@ package struct LoadoutSourceRender {
         impact("skills", file, agents: destination.harnesses, inherited: file != activeFile)
         let policy = loadoutID("skill-policy", artifact.id)
         try write(policy, .skills, file, loadoutStructured(["skills", name], .object([
-            ("agents", .array(destination.harnesses.map { .scalar(.text($0.rawValue)) })),
+            ("harnesses", .array(destination.harnesses.map { .scalar(.text($0.rawValue)) })),
             ("render", .scalar(.boolean(false))),
         ])))
         try write(artifact.id, .skills, root, .tree(artifact.content), subtree: name)

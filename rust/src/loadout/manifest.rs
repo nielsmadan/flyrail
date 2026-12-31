@@ -461,6 +461,7 @@ pub(super) struct Manifest {
     pub(super) harnesses: Vec<LoadoutHarness>,
     pub(super) selectors: Vec<LoadoutSelector>,
     pub(super) skill_policies: BTreeMap<String, BTreeSet<PathBuf>>,
+    pub(super) skill_aliases: BTreeSet<String>,
     pub(super) custom_routes: BTreeSet<(Agent, String)>,
 }
 
@@ -962,6 +963,89 @@ fn string_table(
         .collect()
 }
 
+type SkillPolicies = BTreeMap<String, BTreeSet<PathBuf>>;
+
+fn is_alias(value: &str) -> bool {
+    value.starts_with(|char: char| char.is_ascii_alphanumeric())
+        && value
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || "_.-".contains(char))
+        && value.strip_suffix(".local").is_none()
+}
+
+fn skill_policies(
+    data: &Table,
+    origins: &Origin,
+    harnesses: &[LoadoutHarness],
+    active: &Path,
+) -> Result<(SkillPolicies, BTreeSet<String>), LoadoutDiagnostic> {
+    let mut policies = SkillPolicies::new();
+    let mut aliases = BTreeSet::new();
+    let repeated = || {
+        LoadoutDiagnostic::at(
+            "invalid-manifest",
+            "Skill policies assign a name twice",
+            active,
+        )
+    };
+    for (name, entry) in table(data.get("skills"), active, "skills")? {
+        let block = table(Some(&entry), active, &name)?;
+        let selection = if block.contains_key("agents") {
+            "agents"
+        } else {
+            "harnesses"
+        };
+        let agents = match block.get(selection) {
+            None => Vec::new(),
+            declared => strings(declared, active, "skill harnesses", "invalid-manifest")?,
+        };
+        let alias = text(block.get("name"));
+        if block.is_empty()
+            || alias.is_some() != block.contains_key("name")
+            || alias.is_some_and(|alias| !is_alias(alias) || alias == name)
+            || name.is_empty()
+            || name.contains(['/', '\\', '\0'])
+            || matches!(name.as_str(), "." | "..")
+            || agents.iter().collect::<BTreeSet<_>>().len() != agents.len()
+            || agents.iter().any(|name| {
+                !harnesses.iter().any(|harness| {
+                    harness.agent.as_str() == name && harness.slices.contains("skills")
+                })
+            })
+            || block
+                .keys()
+                .any(|key| ![selection, "render", "name"].contains(&key.as_str()))
+            || block.get("render").is_some_and(
+                |value| !matches!(value, Value::Scalar(scalar) if scalar.as_boolean().is_some()),
+            )
+        {
+            return Err(LoadoutDiagnostic::at(
+                "invalid-manifest",
+                format!("Invalid skill policy for {name}"),
+                active,
+            ));
+        }
+        let files = block
+            .keys()
+            .filter_map(|key| {
+                origins
+                    .get(&vec!["skills".into(), name.clone(), key.clone()])
+                    .cloned()
+            })
+            .collect();
+        policies.insert(name, files);
+        if let Some(alias) = alias
+            && !aliases.insert(alias.to_owned())
+        {
+            return Err(repeated());
+        }
+    }
+    if aliases.iter().any(|alias| policies.contains_key(alias)) {
+        return Err(repeated());
+    }
+    Ok((policies, aliases))
+}
+
 pub(super) fn load(
     root: &Path,
     profile: &str,
@@ -1014,47 +1098,7 @@ pub(super) fn load(
             active,
         ));
     }
-    let mut skill_policies = BTreeMap::new();
-    for (name, entry) in table(data.get("skills"), active, "skills")? {
-        let block = table(Some(&entry), active, &name)?;
-        let agents = strings(
-            block.get("agents"),
-            active,
-            "skill agents",
-            "invalid-manifest",
-        )?;
-        if name.is_empty()
-            || name.contains(['/', '\\', '\0'])
-            || matches!(name.as_str(), "." | "..")
-            || agents.iter().collect::<BTreeSet<_>>().len() != agents.len()
-            || agents.iter().any(|name| {
-                !harnesses.iter().any(|harness| {
-                    harness.agent.as_str() == name && harness.slices.contains("skills")
-                })
-            })
-            || block
-                .keys()
-                .any(|key| !["agents", "render"].contains(&key.as_str()))
-            || block.get("render").is_some_and(
-                |value| !matches!(value, Value::Scalar(scalar) if scalar.as_boolean().is_some()),
-            )
-        {
-            return Err(LoadoutDiagnostic::at(
-                "invalid-manifest",
-                format!("Invalid skill policy for {name}"),
-                active,
-            ));
-        }
-        let files = block
-            .keys()
-            .filter_map(|key| {
-                origins
-                    .get(&vec!["skills".into(), name.clone(), key.clone()])
-                    .cloned()
-            })
-            .collect();
-        skill_policies.insert(name, files);
-    }
+    let (skill_policies, skill_aliases) = skill_policies(&data, &origins, &harnesses, active)?;
     Ok(Manifest {
         chain: chain.into_iter().map(|(file, _)| file).collect(),
         sources,
@@ -1062,5 +1106,6 @@ pub(super) fn load(
         selectors,
         custom_routes,
         skill_policies,
+        skill_aliases,
     })
 }

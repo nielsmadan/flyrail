@@ -182,6 +182,96 @@ func TestLoadoutSharedMCPPreviews(t *testing.T) {
 	}
 }
 
+func TestLoadoutSharedSkillLifecycles(t *testing.T) {
+	var vectors struct {
+		Lifecycles []struct {
+			Name             string
+			Files            map[string]string
+			Harnesses        []Agent
+			UpdatedHarnesses []Agent `json:"updated_harnesses"`
+			Code             *string
+			Installed        string
+			Updated          string
+		} `json:"skill_lifecycles"`
+	}
+	if err := json.Unmarshal(fixture(t, "loadout.json"), &vectors); err != nil {
+		t.Fatal(err)
+	}
+	for _, vector := range vectors.Lifecycles {
+		t.Run(vector.Name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, data := range vector.Files {
+				loadoutFixtureFile(t, root, path, data)
+			}
+			state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := NewTreeContent([]BundleEntry{
+				{Path: "SKILL.md", Data: []byte("---\nname: review\ndescription: Review\n---\n")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			skill, err := NewSkillArtifact("skill", "review", tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity, err := NewBundleIdentity("toolbox", "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle, err := NewBundle(identity, []Artifact{skill}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := func(agents []Agent) *LoadoutPreview {
+				t.Helper()
+				found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+				if err != nil || found.Setup == nil {
+					t.Fatalf("discover: %+v %v", found, err)
+				}
+				selected, err := found.Setup.Select("local", agents, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				preview, err := PreviewLoadout(t.Context(), bundle, selected, state, LoadoutOptions{Platform: PlatformMacOS})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return preview
+			}
+			apply := func(preview *LoadoutPreview, expected string) {
+				t.Helper()
+				if result := ApplyLoadout(t.Context(), preview, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+					t.Fatalf("apply: %+v", result.Lifecycle)
+				}
+				raw, err := os.ReadFile(filepath.Join(root, "setup", "loadout.toml"))
+				if err != nil || string(raw) != expected {
+					t.Fatalf("manifest: %q %v, want %q", raw, err, expected)
+				}
+			}
+			first := plan(vector.Harnesses)
+			if vector.Code != nil {
+				if issue := first.Diagnostic(); issue == nil || issue.Code != *vector.Code {
+					t.Fatalf("want %q got %+v", *vector.Code, issue)
+				}
+				return
+			}
+			apply(first, vector.Installed)
+			apply(plan(vector.UpdatedHarnesses), vector.Updated)
+			removal, err := PreviewLoadoutRemoval(t.Context(), bundle.ID(), first.Location(), state, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply(removal, vector.Files["setup/loadout.toml"])
+		})
+	}
+}
+
 func loadoutTestBundle(t *testing.T, version, guide string) *Bundle {
 	t.Helper()
 	bundleID, err := NewBundleIdentity("loadout-probe", version)
