@@ -7,6 +7,15 @@ configuration bundle labels and shared format schema versions.
 Don't edit this file by hand or add an `Unreleased` section; `curtains` refuses to release while
 one is present.
 
+## 0.7.1 - 2027-01-01
+
+### Fixes
+
+- Update Rust release file list in release tooling test (#64)
+- Support skill policies of Loadout 0.13 and later (#71)
+- Loadout skill writes leave other skills and links alone (#73)
+- Leave candidate directories when resuming subtree cleanup (#74)
+
 ## 0.7.0 - 2026-12-26
 
 ### Features
