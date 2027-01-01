@@ -584,3 +584,311 @@ fn loadout_refuses_a_link_at_the_selected_skill_without_following_it() {
     );
     assert_eq!(evidence(&source), before);
 }
+
+fn case_aliasing_supported(root: &Path) -> bool {
+    fs::write(root.join("flyrail-case-probe"), b"probe").expect("case probe");
+    let supported = root.join("FLYRAIL-CASE-PROBE").exists();
+    let _ = fs::remove_file(root.join("flyrail-case-probe"));
+    supported
+}
+
+fn case_alias_skill(version: &str) -> Bundle {
+    let document = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("skill document");
+    let tree = TreeContent::new([document]).expect("skill tree");
+    let skill = SkillArtifact::new("skill", "review", tree).expect("skill");
+    Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", version).expect("bundle id"),
+        [Artifact::Skill(skill)],
+        [],
+        [],
+    )
+    .expect("bundle")
+}
+
+#[test]
+fn case_alias_registration_applies_updates_and_removes_in_one_pass() {
+    let root = Root::new("case-alias");
+    if !case_aliasing_supported(&root.0) {
+        eprintln!("Case-alias routing requires a case-insensitive filesystem; skipping");
+        return;
+    }
+    let source = root.0.join("source");
+    fs::create_dir_all(source.join("extra")).expect("nested source");
+    let manifest = "[[source]]\nname='local'\npath='.'\n\
+[[source]]\nname='spare'\npath='./Extra'\n[claude]\n[codex]\n";
+    fs::write(source.join("loadout.toml"), manifest).expect("manifest");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", root.0.join("Source").display()),
+    );
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let options = LoadoutOptions::new(Platform::Macos);
+    let preview = |bundle: &Bundle| {
+        let LoadoutDiscovery::Available(setup) =
+            discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context")
+        else {
+            unreachable!("case-alias setup")
+        };
+        assert_eq!(setup.root(), &source, "canonical setup root");
+        let paths = setup
+            .sources()
+            .iter()
+            .map(|item| item.path().to_path_buf())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, vec![source.clone(), source.join("extra")]);
+        let destination = setup
+            .select("local", &[Agent::Claude, Agent::Codex], false)
+            .expect("selection");
+        assert_eq!(destination.location().root(), &source);
+        assert_eq!(destination.location().source_path(), &source);
+        preview_loadout(bundle, &destination, store.clone(), options).expect("preview")
+    };
+    let installed = format!(
+        "{manifest}[skills]\n[skills.review]\nharnesses = [\"claude\", \"codex\"]\nrender = false\n"
+    );
+    let first = preview(&case_alias_skill("1"));
+    assert!(first.applicable(), "{:?}", first.diagnostic());
+    let applied = apply_loadout(&first, Duration::ZERO);
+    assert_eq!(
+        applied.lifecycle().status(),
+        OperationStatus::Applied,
+        "{applied:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("loadout.toml")).expect("installed manifest"),
+        installed
+    );
+    assert!(source.join("skills/review/SKILL.md").is_file());
+    let upgraded = apply_loadout(&preview(&case_alias_skill("2")), Duration::ZERO);
+    assert_eq!(
+        upgraded.lifecycle().status(),
+        OperationStatus::Applied,
+        "{upgraded:?}"
+    );
+    let removal =
+        preview_loadout_removal("toolbox", first.location(), store, false).expect("removal");
+    let removed = apply_loadout(&removal, Duration::ZERO);
+    assert_eq!(
+        removed.lifecycle().status(),
+        OperationStatus::Applied,
+        "{removed:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("loadout.toml")).expect("restored manifest"),
+        manifest
+    );
+    assert!(!source.join("skills/review/SKILL.md").exists());
+}
+
+#[test]
+fn case_alias_manifest_file_name_applies_in_one_pass() {
+    let root = Root::new("case-alias-leaf");
+    if !case_aliasing_supported(&root.0) {
+        eprintln!("Case-alias routing requires a case-insensitive filesystem; skipping");
+        return;
+    }
+    let source = root.0.join("source");
+    fs::create_dir_all(&source).expect("source directory");
+    let manifest = "[[source]]\nname='local'\npath='.'\n[claude]\n[codex]\n";
+    fs::write(source.join("Loadout.toml"), manifest).expect("manifest");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", source.display()),
+    );
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context")
+    else {
+        unreachable!("case-alias setup")
+    };
+    assert_eq!(setup.profile_chain(), [source.join("Loadout.toml")]);
+    let destination = setup
+        .select("local", &[Agent::Claude, Agent::Codex], false)
+        .expect("selection");
+    let first = preview_loadout(
+        &case_alias_skill("1"),
+        &destination,
+        store.clone(),
+        LoadoutOptions::new(Platform::Macos),
+    )
+    .expect("preview");
+    assert!(first.applicable(), "{:?}", first.diagnostic());
+    let applied = apply_loadout(&first, Duration::ZERO);
+    assert_eq!(
+        applied.lifecycle().status(),
+        OperationStatus::Applied,
+        "{applied:?}"
+    );
+    let installed = fs::read_to_string(source.join("Loadout.toml")).expect("installed manifest");
+    assert!(installed.contains("[skills.review]"), "{installed}");
+    let removal =
+        preview_loadout_removal("toolbox", first.location(), store, false).expect("removal");
+    let removed = apply_loadout(&removal, Duration::ZERO);
+    assert_eq!(
+        removed.lifecycle().status(),
+        OperationStatus::Applied,
+        "{removed:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("Loadout.toml")).expect("restored manifest"),
+        manifest
+    );
+}
+
+#[test]
+fn case_alias_registration_preserves_link_and_absent_input_rules() {
+    let root = Root::new("case-alias-links");
+    if !case_aliasing_supported(&root.0) {
+        eprintln!("Case-alias routing requires a case-insensitive filesystem; skipping");
+        return;
+    }
+    let source = root.0.join("real/source");
+    fs::create_dir_all(&source).expect("source directory");
+    let manifest = "[[source]]\nname='local'\npath='.'\n[claude]\n[codex]\n";
+    fs::write(source.join("loadout.toml"), manifest).expect("manifest");
+    symlink(root.0.join("real"), root.0.join("alias")).expect("alias link");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", root.0.join("alias/Source").display()),
+    );
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context")
+    else {
+        unreachable!("case-alias setup")
+    };
+    assert_eq!(setup.root(), &source, "resolved and case-canonical root");
+    let destination = setup
+        .select("local", &[Agent::Claude, Agent::Codex], false)
+        .expect("selection");
+    let command = Command::new(["review"], None::<(&str, EnvRef)>, None).expect("command");
+    let artifact =
+        McpArtifact::new("server", "review", McpTransport::Command(command)).expect("MCP server");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Mcp(artifact)],
+        [],
+        [],
+    )
+    .expect("bundle");
+    let plan = preview_loadout(
+        &bundle,
+        &destination,
+        store,
+        LoadoutOptions::new(Platform::Linux),
+    )
+    .expect("preview");
+    assert!(plan.applicable(), "{:?}", plan.diagnostic());
+    let applied = apply_loadout(&plan, Duration::ZERO);
+    assert_eq!(
+        applied.lifecycle().status(),
+        OperationStatus::Applied,
+        "{applied:?}"
+    );
+    let definitions = fs::read_to_string(source.join("mcp.toml")).expect("MCP file");
+    assert!(
+        definitions.contains("command = \"review\""),
+        "{definitions}"
+    );
+
+    symlink(source.join("not-there.toml"), source.join("work.toml")).expect("dangling profile");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!(
+            "source = '{}'\nprofile = 'work'\n",
+            root.0.join("alias/Source").display()
+        ),
+    );
+    match discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context") {
+        LoadoutDiscovery::Invalid { diagnostic, .. } => {
+            assert_eq!(diagnostic.code(), "invalid-profile", "{diagnostic:?}");
+        }
+        other => unreachable!("expected an invalid setup, found {other:?}"),
+    }
+}
+
+#[test]
+fn case_alias_slice_destinations_are_rejected() {
+    let root = Root::new("case-alias-slice-destinations");
+    if !case_aliasing_supported(&root.0) {
+        eprintln!("Case-alias routing requires a case-insensitive filesystem; skipping");
+        return;
+    }
+    let source = root.0.join("source");
+    fs::create_dir_all(source.join("Skills")).expect("skills alias dir");
+    let manifest = "[[source]]\nname='local'\npath='.'\n[claude]\n[codex]\n";
+    fs::write(source.join("loadout.toml"), manifest).expect("manifest");
+    fs::write(source.join("Mcp.toml"), "").expect("mcp alias file");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", source.display()),
+    );
+    let store: Arc<dyn flyrail::StateStore> =
+        Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context")
+    else {
+        unreachable!("case-alias setup")
+    };
+    let destination = setup
+        .select("local", &[Agent::Claude, Agent::Codex], false)
+        .expect("selection");
+    let command = Command::new(["review"], None::<(&str, EnvRef)>, None).expect("command");
+    let artifact =
+        McpArtifact::new("server", "review", McpTransport::Command(command)).expect("MCP server");
+    let mcp_bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Mcp(artifact)],
+        [],
+        [],
+    )
+    .expect("mcp bundle");
+    let mcp_plan = preview_loadout(
+        &mcp_bundle,
+        &destination,
+        Arc::clone(&store),
+        LoadoutOptions::new(Platform::Macos),
+    )
+    .expect("mcp preview");
+    assert!(!mcp_plan.applicable());
+    assert_eq!(
+        mcp_plan.diagnostic().map(flyrail::LoadoutDiagnostic::code),
+        Some("escaped-path")
+    );
+    let skill_plan = preview_loadout(
+        &case_alias_skill("1"),
+        &destination,
+        store,
+        LoadoutOptions::new(Platform::Macos),
+    )
+    .expect("skill preview");
+    assert!(!skill_plan.applicable());
+    assert_eq!(
+        skill_plan
+            .diagnostic()
+            .map(flyrail::LoadoutDiagnostic::code),
+        Some("escaped-path")
+    );
+}
+
+#[test]
+fn dangling_registry_parent_symlink_reports_invalid_registry() {
+    let root = Root::new("dangling-registry-parent");
+    let config_parent = root.0.join("home/.config");
+    fs::create_dir_all(&config_parent).expect("config parent");
+    symlink(
+        root.0.join("missing-registry"),
+        config_parent.join("loadout"),
+    )
+    .expect("dangling registry dir");
+    match discover_loadout(&root.0.join("home"), None, &BTreeMap::new()).expect("context") {
+        LoadoutDiscovery::Invalid { diagnostic, .. } => {
+            assert_eq!(diagnostic.code(), "invalid-registry", "{diagnostic:?}");
+        }
+        other => unreachable!("expected an invalid registry, found {other:?}"),
+    }
+}

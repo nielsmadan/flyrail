@@ -216,6 +216,151 @@ def test_loadout_install_repeat_upgrade_and_remove_after_registration_changes(
     assert sorted(p.name for p in source.iterdir()) == ["instructions", "loadout.toml"]
 
 
+def case_insensitive_filesystem(root: Path) -> bool:
+    probe = root / "flyrail-case-probe"
+    probe.write_text("probe")
+    return (root / "FLYRAIL-CASE-PROBE").exists()
+
+
+def case_alias_registration_files(root: Path, source: Path, manifest: str) -> Path:
+    home = root / "home"
+    config = home / ".config/loadout/config.toml"
+    config.parent.mkdir(parents=True)
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "loadout.toml").write_text(manifest)
+    return config
+
+
+def test_case_alias_registration_applies_updates_and_removes_in_one_pass(
+    tmp_path: Path,
+) -> None:
+    if not case_insensitive_filesystem(tmp_path):
+        pytest.skip("case-alias routing needs a case-insensitive filesystem")
+    root = tmp_path.resolve()
+    source = root / "source"
+    nested = source / "extra"
+    nested.mkdir(parents=True)
+    manifest = SOURCE + "[[source]]\nname = 'spare'\npath = './Extra'\n[claude]\n[codex]\n"
+    config = case_alias_registration_files(root, source, manifest)
+    config.write_text(f"source = '{root / 'Source'}'\n")
+    store = DirectoryStore(tmp_path / "state")
+
+    def chosen() -> LoadoutDestination:
+        found = discover_loadout(root / "home")
+        assert found.setup is not None, found.diagnostic
+        assert found.setup.root == source
+        assert [item.path for item in found.setup.sources] == [source, nested]
+        selected = found.setup.select("local", (Agent.CLAUDE, Agent.CODEX))
+        assert selected.location.root == source
+        assert selected.location.source_path == source
+        return selected
+
+    first = preview_loadout(review_skill(), chosen(), store, platform=Platform.MACOS)
+    assert first.applicable, first.diagnostic
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    assert skill_policy(source) == {"harnesses": ["claude", "codex"], "render": False}
+    assert (source / "skills/review/SKILL.md").read_text().startswith("---")
+    upgrade = preview_loadout(review_skill(version="2"), chosen(), store, platform=Platform.MACOS)
+    assert apply_loadout(upgrade).lifecycle.status is OperationStatus.APPLIED
+    removal = preview_loadout_removal("toolbox", first.location, store)
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert (source / "loadout.toml").read_text() == manifest
+    assert not (source / "skills/review/SKILL.md").exists()
+
+
+def test_case_alias_manifest_file_name_applies_in_one_pass(tmp_path: Path) -> None:
+    if not case_insensitive_filesystem(tmp_path):
+        pytest.skip("case-alias routing needs a case-insensitive filesystem")
+    root = tmp_path.resolve()
+    source = root / "source"
+    manifest = SOURCE + "[claude]\n[codex]\n"
+    config = case_alias_registration_files(root, source, manifest)
+    (source / "loadout.toml").unlink()
+    (source / "Loadout.toml").write_text(manifest)
+    config.write_text(f"source = '{source}'\n")
+    store = DirectoryStore(tmp_path / "state")
+    found = discover_loadout(root / "home")
+    assert found.setup is not None, found.diagnostic
+    assert found.setup.profile_chain == (source / "Loadout.toml",)
+    selected = found.setup.select("local", (Agent.CLAUDE, Agent.CODEX))
+    first = preview_loadout(review_skill(), selected, store, platform=Platform.MACOS)
+    assert first.applicable, first.diagnostic
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    assert skill_policy(source) == {"harnesses": ["claude", "codex"], "render": False}
+    removal = preview_loadout_removal("toolbox", first.location, store)
+    assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
+    assert (source / "Loadout.toml").read_text() == manifest
+
+
+def test_case_alias_registration_preserves_link_and_absent_input_rules(
+    tmp_path: Path,
+) -> None:
+    if not case_insensitive_filesystem(tmp_path):
+        pytest.skip("case-alias routing needs a case-insensitive filesystem")
+    root = tmp_path.resolve()
+    real = root / "real"
+    source = real / "source"
+    manifest = SOURCE + "[claude]\n[codex]\n"
+    config = case_alias_registration_files(root, source, manifest)
+    alias = root / "alias"
+    alias.symlink_to(real)
+    config.write_text(f"source = '{alias / 'Source'}'\n")
+    store = DirectoryStore(tmp_path / "state")
+    found = discover_loadout(root / "home")
+    assert found.setup is not None, found.diagnostic
+    assert found.setup.root == source
+    selected = found.setup.select("local", (Agent.CLAUDE, Agent.CODEX))
+    plan = preview_loadout(mcp_command("review"), selected, store, platform=Platform.LINUX)
+    assert plan.applicable, plan.diagnostic
+    assert apply_loadout(plan).lifecycle.status is OperationStatus.APPLIED
+    assert tomllib.loads((source / "mcp.toml").read_text())["review"]["command"] == "review"
+
+    (source / "work.toml").symlink_to(source / "not-there.toml")
+    config.write_text(f"source = '{alias / 'Source'}'\nprofile = 'work'\n")
+    broken = discover_loadout(root / "home")
+    assert broken.status is LoadoutStatus.INVALID
+    assert broken.diagnostic is not None
+    assert broken.diagnostic.code == "invalid-profile"
+
+
+@pytest.mark.integration
+def test_case_alias_slice_destinations_are_rejected(tmp_path: Path) -> None:
+    if not case_insensitive_filesystem(tmp_path):
+        pytest.skip("case-alias routing needs a case-insensitive filesystem")
+    root = tmp_path.resolve()
+    source = root / "source"
+    config = case_alias_registration_files(root, source, SOURCE + "[claude]\n[codex]\n")
+    config.write_text(f"source = '{source}'\n")
+    (source / "Mcp.toml").write_text("")
+    (source / "Skills").mkdir()
+    store = DirectoryStore(tmp_path / "state")
+    found = discover_loadout(root / "home")
+    assert found.setup is not None, found.diagnostic
+    selected = found.setup.select("local", (Agent.CLAUDE, Agent.CODEX))
+
+    mcp_plan = preview_loadout(mcp_command("review"), selected, store, platform=Platform.MACOS)
+    assert not mcp_plan.applicable
+    assert mcp_plan.diagnostic is not None
+    assert mcp_plan.diagnostic.code == "escaped-path"
+
+    skill_plan = preview_loadout(review_skill(), selected, store, platform=Platform.MACOS)
+    assert not skill_plan.applicable
+    assert skill_plan.diagnostic is not None
+    assert skill_plan.diagnostic.code == "escaped-path"
+
+
+@pytest.mark.integration
+def test_dangling_registry_parent_symlink_reports_invalid_registry(tmp_path: Path) -> None:
+    config_parent = tmp_path / "home" / ".config"
+    config_parent.mkdir(parents=True)
+    (config_parent / "loadout").symlink_to(tmp_path / "missing-registry")
+
+    found = discover_loadout(tmp_path / "home")
+    assert found.status is LoadoutStatus.INVALID
+    assert found.diagnostic is not None
+    assert found.diagnostic.code == "invalid-registry"
+
+
 @pytest.mark.integration
 def test_loadout_mcp_scope_and_stale_inputs(tmp_path: Path) -> None:
     home, source, registration = setup_files(tmp_path, MANIFEST)

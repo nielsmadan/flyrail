@@ -71,6 +71,46 @@ def _canonical_child(parent: Path, name: str) -> Path:
     return physical
 
 
+def _aliased_child(parent: Path, name: str) -> Path:
+    candidate = parent / name
+    try:
+        matches = [
+            child
+            for child in parent.iterdir()
+            if portable_path_key(child.name) == portable_path_key(name)
+        ]
+    except OSError:
+        return candidate
+    if len(matches) != 1:
+        return candidate
+    physical = matches[0]
+    try:
+        alias, metadata = candidate.lstat(), physical.lstat()
+    except OSError:
+        return candidate
+    if (alias.st_dev, alias.st_ino) != (metadata.st_dev, metadata.st_ino):
+        return candidate
+    return physical
+
+
+def _canonical_input(path: Path) -> Path:
+    resolved = path.resolve()
+    anchor = resolved
+    tail: list[str] = []
+    while not anchor.is_dir():
+        if anchor == anchor.parent:
+            break
+        tail.insert(0, anchor.name)
+        anchor = anchor.parent
+    try:
+        physical = _physical_directory(anchor)
+    except OSError:
+        return resolved
+    if not tail:
+        return physical
+    return _aliased_child(physical, tail[0]).joinpath(*tail[1:])
+
+
 def _management_name(name: str) -> bool:
     folded = portable_path_key(name)
     return folded.startswith(".flyrail-") and folded.endswith(".txn")

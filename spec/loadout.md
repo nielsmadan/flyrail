@@ -128,6 +128,16 @@ changes, including removal, need Loadout sync before generated destinations
 reflect them. The existing Loadout result, including `sync_required`, keeps
 its public shape and semantics.
 
+Routing inputs resolve to the same physical spelling as resource
+destinations. Symbolic links resolve first; the nearest existing ancestor
+directory adopts its on-disk spelling; a remaining component adopts a stored
+spelling only when the declared spelling addresses the same directory entry,
+which happens for case aliases on case-insensitive filesystems; a tail that
+names nothing that exists keeps its declared spelling. Discovery, the
+manifest chain, source paths and read preconditions therefore agree with
+destinations byte for byte, and case-sensitive filesystems keep their declared
+spellings unchanged.
+
 ## Host confirmation
 
 After applying a source change, the host captures the token from

@@ -26,6 +26,7 @@ from flyrail.artifacts import (
     NativeArtifact,
     SkillArtifact,
 )
+from flyrail.authority import _canonical_input
 from flyrail.bundle import Bundle
 from flyrail.content import (
     DocumentFormat,
@@ -222,7 +223,7 @@ class SourceRender:
                     )
 
     def _destination(self, path: Path) -> Path:
-        if path.resolve() != path or not path.is_relative_to(self.source.path):
+        if _canonical_input(path) != path or not path.is_relative_to(self.source.path):
             raise self.fail(
                 "escaped-path",
                 f"Source destination must stay within the selected source without aliases: {path}",

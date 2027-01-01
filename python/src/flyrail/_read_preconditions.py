@@ -5,6 +5,7 @@ from pathlib import Path
 
 from flyrail._observation import ObservationFailure, Observer
 from flyrail._resource_io import ancestors, failure
+from flyrail.authority import _canonical_input
 from flyrail.observations import ErrorCode
 
 _MAX_INPUT_BYTES = 8 * 1024 * 1024
@@ -30,17 +31,36 @@ class ReadPrecondition:
 
     def require_binding(self) -> None:
         try:
-            physical = self.path.resolve()
+            physical = _canonical_input(self.path)
         except (OSError, RuntimeError) as error:
             raise self.changed() from error
         if physical != self.resolved:
             raise self.changed()
 
 
+def _has_dangling_prefix(path: Path) -> bool:
+    current = path
+    while True:
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            if current == current.parent:
+                return False
+            current = current.parent
+            continue
+        if not stat.S_ISLNK(info.st_mode):
+            return False
+        try:
+            current.stat()
+        except FileNotFoundError:
+            return True
+        return False
+
+
 def read_input(
     path: Path, *, expected: Path | None = None
 ) -> tuple[ReadPrecondition, bytes | None]:
-    physical = path.resolve()
+    physical = _canonical_input(path)
     if expected is not None and physical != expected:
         raise failure(ErrorCode.CONCURRENT_CHANGE, "Loadout input path changed", path)
     parents = ancestors(physical)
@@ -49,11 +69,7 @@ def read_input(
     identity: tuple[int, ...] | None = None
     data = None
     if info is None:
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            pass
-        else:
+        if _has_dangling_prefix(path):
             raise failure(ErrorCode.UNSAFE_PATH, "dangling Loadout input", path)
     else:
         identity = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
@@ -63,7 +79,7 @@ def read_input(
             data = reader.file(physical, limit=_MAX_INPUT_BYTES)
             identity += (info.st_size, info.st_mtime_ns)
     reader.finish()
-    if path.resolve() != physical or ancestors(physical) != parents:
+    if _canonical_input(path) != physical or ancestors(physical) != parents:
         raise failure(ErrorCode.CONCURRENT_CHANGE, "Loadout input path changed", path)
     return ReadPrecondition(
         path, physical, identity, None if data is None else hashlib.sha256(data).digest()

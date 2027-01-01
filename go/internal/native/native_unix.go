@@ -213,7 +213,39 @@ func linkComponents(target string) []string {
 	return parts
 }
 
-// PhysicalLocation resolves path to a physical location whose deepest existing directory is canonical and whose missing tail is kept.
+func aliasedChild(parent, name string) string {
+	if !utf8.ValidString(name) {
+		return name
+	}
+	names, err := sysx.ReadDirNames(parent)
+	if err != nil {
+		return name
+	}
+	key := unicodex.PortableKey(name)
+	var matches []string
+	for _, stored := range names {
+		if utf8.ValidString(stored) && unicodex.PortableKey(stored) == key {
+			matches = append(matches, stored)
+		}
+	}
+	if len(matches) != 1 || matches[0] == name {
+		return name
+	}
+	candidate, err := sysx.RawLstat(pathx.Join(parent, name))
+	if err != nil {
+		return name
+	}
+	physical, err := sysx.RawLstat(pathx.Join(parent, matches[0]))
+	if err != nil || candidate.Dev != physical.Dev || candidate.Ino != physical.Ino {
+		return name
+	}
+	return matches[0]
+}
+
+// PhysicalLocation resolves path to a physical location whose deepest existing
+// directory is canonical, whose missing tail is kept, and whose first missing
+// component adopts the stored spelling of an entry it addresses on a
+// case-insensitive filesystem.
 func PhysicalLocation(path string) (string, error) {
 	if path == "" {
 		return "", &Error{Kind: KindIO, Message: "cannot make an empty path absolute"}
@@ -244,7 +276,10 @@ func PhysicalLocation(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, name := range missing {
+	for i, name := range missing {
+		if i == 0 {
+			name = aliasedChild(physical, name)
+		}
 		physical = pathx.Join(physical, name)
 	}
 	return physical, nil
