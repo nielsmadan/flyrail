@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nielsmadan/flyrail/go/internal/native"
 	"github.com/nielsmadan/flyrail/go/internal/sysx"
 )
 
@@ -43,7 +44,7 @@ func (expected loadoutInput) require() *TargetError {
 }
 
 func (expected loadoutInput) requireBinding() *TargetError {
-	if path, err := resolveLoadoutPath(expected.path); err != nil || path != expected.resolved {
+	if path, err := canonicalLoadoutPath(expected.path); err != nil || path != expected.resolved {
 		return failure(CodeConcurrentChange, "Loadout routing input changed", expected.path)
 	}
 	return nil
@@ -74,13 +75,21 @@ func resolveLoadoutPath(path string) (string, error) {
 	}
 }
 
+func canonicalLoadoutPath(path string) (string, error) {
+	resolved, err := resolveLoadoutPath(path)
+	if err != nil {
+		return "", err
+	}
+	return native.PhysicalLocation(resolved)
+}
+
 func loadoutContains(root, candidate string) bool {
 	child, err := filepath.Rel(root, candidate)
 	return err == nil && child != ".." && !strings.HasPrefix(child, ".."+string(filepath.Separator))
 }
 
 func captureLoadoutInput(path, boundary string) (loadoutInput, []byte, error) {
-	physical, err := resolveLoadoutPath(path)
+	physical, err := canonicalLoadoutPath(path)
 	if err != nil {
 		return loadoutInput{}, nil, err
 	}
@@ -121,7 +130,7 @@ func captureLoadoutInput(path, boundary string) (loadoutInput, []byte, error) {
 	if failed != nil || !sameOptionalMetadata(info, after) || !ancestorsEqual(parents, currentParents) {
 		return loadoutInput{}, nil, fmt.Errorf("loadout input changed while reading %s", path)
 	}
-	if current, err := resolveLoadoutPath(path); err != nil || physical != current {
+	if current, err := canonicalLoadoutPath(path); err != nil || physical != current {
 		return loadoutInput{}, nil, fmt.Errorf("loadout input path changed while reading %s", path)
 	}
 	stamp.digest = sha256.Sum256(data)

@@ -1,5 +1,5 @@
 use super::{LoadoutDiagnostic, LoadoutHarness, LoadoutSelector, LoadoutSource};
-use crate::authority::sha256_hex;
+use crate::authority::{aliased_child, sha256_hex};
 use crate::editors::DocumentBackend as _;
 use crate::observation::failure;
 use crate::observations::{ErrorCode, TargetError};
@@ -88,6 +88,11 @@ pub(super) fn resolved(path: &Path) -> std::io::Result<PathBuf> {
         match fs::symlink_metadata(current) {
             Ok(_) => {
                 let mut root = current.canonicalize()?;
+                if !root.is_dir()
+                    && let (Some(parent), Some(name)) = (root.parent(), root.file_name())
+                {
+                    root = aliased_child(parent, name);
+                }
                 root.extend(tail.into_iter().rev());
                 return Ok(root);
             }

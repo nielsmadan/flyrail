@@ -25,6 +25,32 @@ package func loadoutContains(_ root: ResourcePath, _ path: ResourcePath) -> Bool
     path == root || path.platformBytes.starts(with: root.platformBytes + [47])
 }
 
+private func hasDanglingPrefix(_ path: ResourcePath) throws -> Bool {
+    var current = path.platformBytes
+    while !current.isEmpty {
+        var logical = stat()
+        let (rc, err) = try NativeFilesystem.withName(current) { (lstat($0, &logical), errno) }
+        if rc == 0 {
+            guard logical.st_mode & S_IFMT == S_IFLNK else { return false }
+            var target = stat()
+            let (targetRC, targetErr) = try NativeFilesystem.withName(current) { (stat($0, &target), errno) }
+            if targetRC == 0 {
+                return false
+            }
+            if targetErr == ENOENT {
+                return true
+            }
+            throw nativeIO(targetErr, path: path)
+        }
+        if err != ENOENT {
+            throw nativeIO(err, path: path)
+        }
+        guard let slash = current.lastIndex(of: 47), slash > 0 else { return false }
+        current = Array(current[..<slash])
+    }
+    return false
+}
+
 private func loadoutRead(
     _ path: ResourcePath, within root: ResourcePath? = nil, expected: ResourcePath? = nil,
 ) throws -> (LoadoutRead, Data?) {
@@ -36,8 +62,7 @@ private func loadoutRead(
         throw LoadoutDiagnostic("escaped-path", "Loadout input escapes its declared source", path)
     }
     guard let metadata = try NativeFilesystem.metadata(physical) else {
-        var logical = stat()
-        if try NativeFilesystem.withName(path.platformBytes, { lstat($0, &logical) }) == 0 {
+        if try hasDanglingPrefix(path) {
             throw nativeFailure(.unsafePath, "Dangling Loadout input", path)
         }
         return (LoadoutRead(path: path, physical: physical, identity: nil, digest: nil), nil)

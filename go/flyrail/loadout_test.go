@@ -393,3 +393,336 @@ func TestLoadoutSourceLifecycle(t *testing.T) {
 		t.Fatalf("restored manifest: %s %v", current, err)
 	}
 }
+
+func loadoutCaseAliasingSupported(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "flyrail-case-probe"), []byte("probe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "FLYRAIL-CASE-PROBE")); err != nil {
+		t.Skip("case-alias routing needs a case-insensitive filesystem")
+	}
+}
+
+func loadoutCaseAliasSkill(t *testing.T, version string) *Bundle {
+	t.Helper()
+	tree, err := NewTreeContent([]BundleEntry{
+		{Path: "SKILL.md", Data: []byte("---\nname: review\ndescription: Review\n---\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, err := NewSkillArtifact("skill", "review", tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := NewBundleIdentity("toolbox", version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := NewBundle(identity, []Artifact{skill}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundle
+}
+
+func TestLoadoutCaseAliasRegistrationAppliesUpdatesAndRemovesInOnePass(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadoutCaseAliasingSupported(t, root)
+	source := filepath.Join(root, "source")
+	nested := filepath.Join(source, "extra")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'spare'\npath = './Extra'\n[claude]\n[codex]\n"
+	if err := os.WriteFile(filepath.Join(source, "loadout.toml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml",
+		"source = '"+filepath.Join(root, "Source")+"'\n")
+	state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := []Agent{AgentClaude, AgentCodex}
+	chosen := func() *LoadoutDestination {
+		found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+		if err != nil || found.Setup == nil {
+			t.Fatalf("discover: %+v %v", found, err)
+		}
+		if found.Setup.Root() != source {
+			t.Fatalf("setup root %q, want %q", found.Setup.Root(), source)
+		}
+		if paths := []string{found.Setup.Sources()[0].Path(), found.Setup.Sources()[1].Path()}; paths[0] != source || paths[1] != nested {
+			t.Fatalf("source paths %v, want [%s %s]", paths, source, nested)
+		}
+		selected, err := found.Setup.Select("local", agents, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if selected.Location().Root() != source || selected.Location().SourcePath() != source {
+			t.Fatalf("location: %+v", selected.Location())
+		}
+		return selected
+	}
+	plan := func(bundle *Bundle) *LoadoutPreview {
+		t.Helper()
+		preview, err := PreviewLoadout(t.Context(), bundle, chosen(), state, LoadoutOptions{Platform: PlatformMacOS})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return preview
+	}
+	installed := manifest + "[skills]\n[skills.review]\nharnesses = [\"claude\", \"codex\"]\nrender = false\n"
+	first := plan(loadoutCaseAliasSkill(t, "1"))
+	if !first.Applicable() {
+		t.Fatalf("preview: %+v", first.Diagnostic())
+	}
+	if result := ApplyLoadout(t.Context(), first, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("apply: %+v", result.Lifecycle)
+	}
+	if raw, err := os.ReadFile(filepath.Join(source, "loadout.toml")); err != nil || string(raw) != installed {
+		t.Fatalf("installed manifest: %q %v", raw, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(source, "skills", "review", "SKILL.md")); err != nil || len(raw) == 0 {
+		t.Fatalf("skill document: %q %v", raw, err)
+	}
+	upgrade := plan(loadoutCaseAliasSkill(t, "2"))
+	if result := ApplyLoadout(t.Context(), upgrade, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("upgrade: %+v", result.Lifecycle)
+	}
+	removal, err := PreviewLoadoutRemoval(t.Context(), "toolbox", first.Location(), state, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := ApplyLoadout(t.Context(), removal, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("removal: %+v", result.Lifecycle)
+	}
+	if raw, err := os.ReadFile(filepath.Join(source, "loadout.toml")); err != nil || string(raw) != manifest {
+		t.Fatalf("restored manifest: %q %v", raw, err)
+	}
+	if _, err := os.Lstat(filepath.Join(source, "skills", "review", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("skill document survived removal: %v", err)
+	}
+}
+
+func TestLoadoutCaseAliasManifestFileNameAppliesInOnePass(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadoutCaseAliasingSupported(t, root)
+	source := filepath.Join(root, "source")
+	if err := os.MkdirAll(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n"
+	if err := os.WriteFile(filepath.Join(source, "Loadout.toml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml", "source = '"+source+"'\n")
+	state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+	if err != nil || found.Setup == nil {
+		t.Fatalf("discover: %+v %v", found, err)
+	}
+	chain := found.Setup.ProfileChain()
+	if len(chain) != 1 || chain[0] != filepath.Join(source, "Loadout.toml") {
+		t.Fatalf("profile chain %v", chain)
+	}
+	selected, err := found.Setup.Select("local", []Agent{AgentClaude, AgentCodex}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := PreviewLoadout(t.Context(), loadoutCaseAliasSkill(t, "1"), selected, state,
+		LoadoutOptions{Platform: PlatformMacOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Applicable() {
+		t.Fatalf("preview: %+v", first.Diagnostic())
+	}
+	if result := ApplyLoadout(t.Context(), first, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("apply: %+v", result.Lifecycle)
+	}
+	if raw, err := os.ReadFile(filepath.Join(source, "Loadout.toml")); err != nil ||
+		!strings.Contains(string(raw), "[skills.review]") {
+		t.Fatalf("installed manifest: %q %v", raw, err)
+	}
+	removal, err := PreviewLoadoutRemoval(t.Context(), "toolbox", first.Location(), state, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := ApplyLoadout(t.Context(), removal, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("removal: %+v", result.Lifecycle)
+	}
+	if raw, err := os.ReadFile(filepath.Join(source, "Loadout.toml")); err != nil || string(raw) != manifest {
+		t.Fatalf("restored manifest: %q %v", raw, err)
+	}
+}
+
+func TestLoadoutCaseAliasRegistrationPreservesLinkAndAbsentInputRules(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadoutCaseAliasingSupported(t, root)
+	source := filepath.Join(root, "real", "source")
+	if err := os.MkdirAll(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n"
+	if err := os.WriteFile(filepath.Join(source, "loadout.toml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(filepath.Join(root, "real"), alias); err != nil {
+		t.Fatal(err)
+	}
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml",
+		"source = '"+filepath.Join(alias, "Source")+"'\n")
+	state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+	if err != nil || found.Setup == nil {
+		t.Fatalf("discover: %+v %v", found, err)
+	}
+	if found.Setup.Root() != source {
+		t.Fatalf("setup root %q, want %q", found.Setup.Root(), source)
+	}
+	selected, err := found.Setup.Select("local", []Agent{AgentClaude, AgentCodex}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := NewCommand([]CommandArgument{ArgText("review")}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := NewMCPArtifact("server", "review", command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := NewBundleIdentity("toolbox", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := NewBundle(identity, []Artifact{mcp}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PreviewLoadout(t.Context(), bundle, selected, state, LoadoutOptions{Platform: PlatformLinux})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Applicable() {
+		t.Fatalf("preview: %+v", plan.Diagnostic())
+	}
+	if result := ApplyLoadout(t.Context(), plan, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("apply: %+v", result.Lifecycle)
+	}
+	definitions, err := os.ReadFile(filepath.Join(source, "mcp.toml"))
+	if err != nil || !strings.Contains(string(definitions), `command = "review"`) {
+		t.Fatalf("mcp definitions: %s %v", definitions, err)
+	}
+	if err := os.Symlink(filepath.Join(source, "not-there.toml"), filepath.Join(source, "work.toml")); err != nil {
+		t.Fatal(err)
+	}
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml",
+		"source = '"+filepath.Join(alias, "Source")+"'\nprofile = 'work'\n")
+	broken, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if broken.Status != LoadoutInvalid || broken.Diagnostic == nil || broken.Diagnostic.Code != "invalid-profile" {
+		t.Fatalf("broken discovery: %+v %v", broken, err)
+	}
+}
+
+func TestLoadoutCaseAliasSliceDestinationsRejected(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadoutCaseAliasingSupported(t, root)
+	source := filepath.Join(root, "source")
+	if err := os.MkdirAll(filepath.Join(source, "Skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[codex]\n"
+	if err := os.WriteFile(filepath.Join(source, "loadout.toml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "Mcp.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml", "source = '"+source+"'\n")
+	state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+	if err != nil || found.Setup == nil {
+		t.Fatalf("discover: %+v %v", found, err)
+	}
+	selected, err := found.Setup.Select("local", []Agent{AgentClaude, AgentCodex}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := NewCommand([]CommandArgument{ArgText("review")}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := NewMCPArtifact("server", "review", command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := NewBundleIdentity("toolbox", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpBundle, err := NewBundle(identity, []Artifact{mcp}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpPlan, err := PreviewLoadout(t.Context(), mcpBundle, selected, state, LoadoutOptions{Platform: PlatformMacOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mcpPlan.Applicable() || mcpPlan.Diagnostic() == nil || mcpPlan.Diagnostic().Code != "escaped-path" {
+		t.Fatalf("mcp slice alias preview: %+v", mcpPlan.Diagnostic())
+	}
+	skillPlan, err := PreviewLoadout(t.Context(), loadoutCaseAliasSkill(t, "1"), selected, state, LoadoutOptions{Platform: PlatformMacOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skillPlan.Applicable() || skillPlan.Diagnostic() == nil || skillPlan.Diagnostic().Code != "escaped-path" {
+		t.Fatalf("skill slice alias preview: %+v", skillPlan.Diagnostic())
+	}
+}
+
+func TestLoadoutDanglingRegistryParentSymlinkReportsInvalidRegistry(t *testing.T) {
+	root := t.TempDir()
+	configParent := filepath.Join(root, "home", ".config")
+	if err := os.MkdirAll(configParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing-registry"), filepath.Join(configParent, "loadout")); err != nil {
+		t.Fatal(err)
+	}
+	found, err := DiscoverLoadout(filepath.Join(root, "home"), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.Status != LoadoutInvalid || found.Diagnostic == nil || found.Diagnostic.Code != "invalid-registry" {
+		t.Fatalf("dangling registry discovery: %+v", found)
+	}
+}

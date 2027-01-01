@@ -26,10 +26,29 @@ package enum NativeTransactionDirectory {
         guard opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else {
             throw nativeFailure(.unsafePath, "resource parent changed during canonicalization", directory)
         }
-        for name in missing {
-            physical = try NativeFilesystem.child(physical, name)
+        for (index, name) in missing.enumerated() {
+            let spelled = index == 0 ? try aliasedName(descriptor, parent: physical, name: name) : name
+            physical = try NativeFilesystem.child(physical, spelled)
         }
         return physical
+    }
+
+    private static func aliasedName(
+        _ descriptor: NativeDescriptor, parent: ResourcePath, name: [UInt8],
+    ) throws -> [UInt8] {
+        guard !name.contains(0), let text = String(bytes: name, encoding: .utf8),
+              let stored = try? NativeAuthority.matchingNames(descriptor, parent: parent, name: text),
+              stored.count == 1, stored[0] != name
+        else { return name }
+        let candidate = try NativeFilesystem.child(parent, name)
+        let actual = try NativeFilesystem.child(parent, stored[0])
+        var alias = stat()
+        var opened = stat()
+        guard try NativeFilesystem.withName(candidate.platformBytes, { lstat($0, &alias) }) == 0,
+              try NativeFilesystem.withName(actual.platformBytes, { lstat($0, &opened) }) == 0,
+              alias.st_dev == opened.st_dev, alias.st_ino == opened.st_ino
+        else { return name }
+        return stored[0]
     }
 
     package static func storePaths(_ store: any StateStore) throws -> [ResourcePath] {

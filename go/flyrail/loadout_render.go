@@ -159,7 +159,7 @@ func (r *loadoutRender) context(agent Agent) (RenderContext, error) {
 }
 
 func (r *loadoutRender) safe(path string) (string, error) {
-	resolved, err := resolveLoadoutPath(path)
+	resolved, err := canonicalLoadoutPath(path)
 	if err != nil || resolved != path || !loadoutContains(r.source().path, path) {
 		return "", loadoutIssue("escaped-path", "Source destination must stay within its declared root without aliases", path)
 	}

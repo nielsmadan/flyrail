@@ -8,6 +8,7 @@ from typing import cast
 from flyrail._observation import ObservationFailure
 from flyrail._read_preconditions import ReadPrecondition, read_input
 from flyrail._validation import portable_path_key, validate_relative_path
+from flyrail.authority import _canonical_input
 from flyrail.targets import Agent
 
 HARNESS_NAMES = frozenset(agent.value for agent in Agent if agent is not Agent.COPILOT)
@@ -139,7 +140,7 @@ class Inputs:
         self, path: Path, code: str, *, within: Path | None = None
     ) -> tuple[ReadPrecondition, bytes | None]:
         try:
-            physical = path.resolve()
+            physical = _canonical_input(path)
             if within is not None and not physical.is_relative_to(within):
                 raise LoadoutFailure("escaped-path", f"{path} escapes {within}", path)
             seen, data = read_input(path, expected=physical)

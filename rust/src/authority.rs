@@ -479,6 +479,52 @@ fn canonical_child(parent: &Path, name: &str) -> Result<PathBuf, AuthorityError>
     Ok(physical)
 }
 
+pub(crate) fn aliased_child(parent: &Path, name: &OsStr) -> PathBuf {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let candidate = parent.join(name);
+    let Some(text) = name.to_str() else {
+        return candidate;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return candidate;
+    };
+    let key = portable_path_key(text);
+    let mut matched: Option<OsString> = None;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return candidate;
+        };
+        let stored = entry.file_name();
+        if stored
+            .to_str()
+            .is_some_and(|spelling| portable_path_key(spelling) == key)
+        {
+            if matched.is_some() {
+                return candidate;
+            }
+            matched = Some(stored);
+        }
+    }
+    let Some(stored) = matched else {
+        return candidate;
+    };
+    if stored == name {
+        return candidate;
+    }
+    let physical = parent.join(&stored);
+    let (Ok(alias), Ok(actual)) = (
+        std::fs::symlink_metadata(&candidate),
+        std::fs::symlink_metadata(&physical),
+    ) else {
+        return candidate;
+    };
+    if (alias.dev(), alias.ino()) != (actual.dev(), actual.ino()) {
+        return candidate;
+    }
+    physical
+}
+
 fn surrogate_component_error(bytes: &[u8]) -> ValueError {
     let mut cursor = 0;
     while let Some(lead) = bytes.get(cursor).copied() {
@@ -662,7 +708,10 @@ pub(crate) fn physical_location(path: &Path) -> Result<PathBuf, AuthorityError> 
         existing.pop();
     }
     let mut physical = physical_directory(&existing)?;
-    physical.extend(missing);
+    if let Some((first, rest)) = missing.split_first() {
+        physical = aliased_child(&physical, first);
+        physical.extend(rest);
+    }
     Ok(physical)
 }
 
