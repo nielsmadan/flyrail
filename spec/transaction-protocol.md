@@ -105,7 +105,10 @@ Publication extends the steps [below](#publication):
    fails when the directory has content. Leave one that has content, no longer matches
    or cannot be checked or removed. If the directory, or one between it and the
    container, is now a link or a file, leave that too, without following or reading it.
-   None of this stops the rest of the cleanup.
+   None of this stops the rest of the cleanup. If `backup` is already absent when
+   cleanup attempts to remove it, skip removing those directories so a resumed
+   cleanup cannot delete a directory that reused a freed inode; leave candidate
+   directories in place and finish removing the private transaction data.
 
 A directory never moves together with its content, so an entry that another writer
 adds beside a skill stays in place, also when the transaction is interrupted.

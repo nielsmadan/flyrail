@@ -1032,10 +1032,11 @@ fn remove_directories(directory: &Path, ignore_failures: bool) -> Result<(), Tar
     Ok(())
 }
 
-fn remove_directory(path: &Path) -> Result<(), TargetError> {
+fn remove_directory(path: &Path) -> Result<bool, TargetError> {
     match fs::remove_dir(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_failure(&error, path)),
-        _ => Ok(()),
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_failure(&error, path)),
     }
 }
 
@@ -1730,14 +1731,15 @@ pub(crate) fn cleanup(store: &dyn StateStore, journal: &AnyJournal) -> Result<()
         clean(&item.vault, &[item.backup, item.before])?;
     }
     if let AnyJournal::Subtrees(subtrees) = journal {
-        remove_directory(&directory.join("backup"))?;
-        if current_receipt(store, journal)?.as_ref() == Some(journal.receipt()) {
-            remove_recorded(journal.resource(), subtrees.pruned());
-        } else {
-            remove_recorded(
-                journal.resource(),
-                &published_directories(subtrees, directory)?,
-            );
+        if remove_directory(&directory.join("backup"))? {
+            if current_receipt(store, journal)?.as_ref() == Some(journal.receipt()) {
+                remove_recorded(journal.resource(), subtrees.pruned());
+            } else {
+                remove_recorded(
+                    journal.resource(),
+                    &published_directories(subtrees, directory)?,
+                );
+            }
         }
         for (index, node) in subtrees.created().iter().enumerate() {
             let staged = created_path(directory, index);

@@ -2174,7 +2174,41 @@
       "expected": {
         "status": "recovered",
         "code": null,
-        "tree": {}
+        "tree": {
+          "namespace": null
+        }
+      }
+    },
+    {
+      "name": "committed-cleanup-interrupted",
+      "neighbors": {},
+      "created": [],
+      "pruned": [
+        "",
+        "namespace"
+      ],
+      "changes": [
+        {
+          "path": "namespace/probe",
+          "before": "old",
+          "after": null,
+          "state": "lost"
+        }
+      ],
+      "committed": true,
+      "replaced": {},
+      "removed": [],
+      "cleaning": "started",
+      "unknown": {},
+      "modes": {},
+      "touched": [],
+      "disturbance": {},
+      "expected": {
+        "status": "recovered",
+        "code": null,
+        "tree": {
+          "namespace": null
+        }
       }
     },
     {
