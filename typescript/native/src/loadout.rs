@@ -18,8 +18,8 @@ use crate::targets::{JsPair, lossy};
 use flyrail::{
     Agent, LoadoutActivationObservation, LoadoutActivationToken, LoadoutConfirmationPreview,
     LoadoutConfirmationResult, LoadoutDiagnostic, LoadoutDiscovery, LoadoutImpact, LoadoutLocation,
-    LoadoutOptions, LoadoutPreview, LoadoutResult, LoadoutSelector, LoadoutSetup, LoadoutSource,
-    Platform, StateStore,
+    LoadoutOptions, LoadoutPreview, LoadoutRemovalInspection, LoadoutResult,
+    LoadoutRetainedSkillPolicy, LoadoutSelector, LoadoutSetup, LoadoutSource, Platform, StateStore,
 };
 use napi::Env;
 use napi::bindgen_prelude::{Object, PromiseRaw};
@@ -497,6 +497,103 @@ pub fn loadout_preview<'env>(
                 &destination,
                 store,
                 loadout,
+            )?)
+        },
+        |_, preview| Ok(wrap_preview(preview)),
+    )
+}
+
+#[napi(object)]
+pub struct JsLoadoutRetainedSkillPolicy {
+    pub skill: String,
+    pub manifest: String,
+    pub profile: String,
+    pub profile_manifest: String,
+    pub source_name: String,
+    pub skill_path: String,
+}
+
+#[napi(object)]
+pub struct JsLoadoutRemovalInspection {
+    pub retained_policies: Vec<JsLoadoutRetainedSkillPolicy>,
+    pub diagnostic: Option<JsLoadoutDiagnostic>,
+}
+
+fn retained_policy_view(policy: &LoadoutRetainedSkillPolicy) -> JsLoadoutRetainedSkillPolicy {
+    JsLoadoutRetainedSkillPolicy {
+        skill: policy.skill().to_owned(),
+        manifest: lossy(policy.manifest()),
+        profile: policy.profile().to_owned(),
+        profile_manifest: lossy(policy.profile_manifest()),
+        source_name: policy.source_name().to_owned(),
+        skill_path: lossy(policy.skill_path()),
+    }
+}
+
+fn removal_inspection_view(inspection: &LoadoutRemovalInspection) -> JsLoadoutRemovalInspection {
+    JsLoadoutRemovalInspection {
+        retained_policies: inspection
+            .retained_policies()
+            .iter()
+            .map(retained_policy_view)
+            .collect(),
+        diagnostic: inspection.diagnostic().map(diagnostic_view),
+    }
+}
+
+#[napi(
+    js_name = "loadoutInspectRemoval",
+    catch_unwind,
+    ts_return_type = "Promise<NativeResult<JsLoadoutRemovalInspection>>"
+)]
+pub fn loadout_inspect_removal<'env>(
+    env: &'env Env,
+    bundle_id: String,
+    location: &NativeModel,
+    store: &NativeStateStore,
+    home: String,
+) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
+    let location = location_of(location);
+    let store: Arc<dyn StateStore> = Arc::clone(&store.inner);
+    spawn_promise(
+        env,
+        None,
+        move || {
+            let home = absolute_path(&home)?;
+            Ok(flyrail::inspect_loadout_removal(
+                &bundle_id, &location?, store, &home,
+            )?)
+        },
+        |_, inspection| Ok(removal_inspection_view(&inspection)),
+    )
+}
+
+#[napi(
+    js_name = "loadoutPreviewGuardedRemoval",
+    catch_unwind,
+    ts_return_type = "Promise<NativeResult<NativeLoadoutPreview>>"
+)]
+pub fn loadout_preview_guarded_removal<'env>(
+    env: &'env Env,
+    bundle_id: String,
+    location: &NativeModel,
+    store: &NativeStateStore,
+    home: String,
+    replace_modified: bool,
+) -> napi::Result<PromiseRaw<'env, Object<'static>>> {
+    let location = location_of(location);
+    let store: Arc<dyn StateStore> = Arc::clone(&store.inner);
+    spawn_promise(
+        env,
+        None,
+        move || {
+            let home = absolute_path(&home)?;
+            Ok(flyrail::preview_loadout_guarded_removal(
+                &bundle_id,
+                &location?,
+                store,
+                &home,
+                replace_modified,
             )?)
         },
         |_, preview| Ok(wrap_preview(preview)),

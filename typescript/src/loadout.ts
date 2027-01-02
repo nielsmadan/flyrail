@@ -79,6 +79,29 @@ export interface LoadoutImpact {
   readonly shared: boolean;
 }
 
+export interface LoadoutRetainedSkillPolicy {
+  readonly skill: string;
+  readonly manifest: string;
+  readonly profile: string;
+  readonly profileManifest: string;
+  readonly sourceName: string;
+  readonly skillPath: string;
+}
+
+export interface LoadoutRemovalInspection {
+  readonly location: LoadoutLocation;
+  readonly retainedPolicies: readonly LoadoutRetainedSkillPolicy[];
+  readonly diagnostic: LoadoutDiagnostic | null;
+}
+
+export interface LoadoutRemovalGuardOptions extends CallOptions {
+  readonly home: string;
+}
+
+export interface LoadoutGuardedRemovalOptions extends LoadoutRemovalGuardOptions {
+  readonly replaceModified?: boolean;
+}
+
 export interface LoadoutResult {
   readonly location: LoadoutLocation;
   readonly lifecycle: InstallationResult;
@@ -428,6 +451,52 @@ export function previewLoadoutRemoval(
         locationHandle(location),
         storeHandle(store),
         options?.replaceModified ?? false,
+      ),
+    );
+    return createPreview({ handle, bundle: null, store });
+  });
+}
+
+export function inspectLoadoutRemoval(
+  id: string,
+  location: LoadoutLocation,
+  store: StateStore,
+  options: LoadoutRemovalGuardOptions,
+): Promise<LoadoutRemovalInspection> {
+  return runReadOnly(options.signal, async () => {
+    const wire = await awaitNative(
+      native.loadoutInspectRemoval(
+        requireBundleId(id),
+        locationHandle(location),
+        storeHandle(store),
+        requireAbsolute(options.home, 'home'),
+      ),
+    );
+    const retainedPolicies = Object.freeze(
+      wire.retainedPolicies.map((policy) => Object.freeze({ ...policy })),
+    );
+    return Object.freeze({
+      location,
+      retainedPolicies,
+      diagnostic: wire.diagnostic ? diagnosticFromWire(wire.diagnostic) : null,
+    });
+  });
+}
+
+export function previewLoadoutGuardedRemoval(
+  id: string,
+  location: LoadoutLocation,
+  store: StateStore,
+  options: LoadoutGuardedRemovalOptions,
+): Promise<LoadoutPreview> {
+  return runReadOnly(options.signal, async () => {
+    const handle = await awaitNative(
+      native.loadoutPreviewGuardedRemoval(
+        requireBundleId(id),
+        locationHandle(location),
+        storeHandle(store),
+        requireAbsolute(options.home, 'home'),
+        options.replaceModified ?? false,
       ),
     );
     return createPreview({ handle, bundle: null, store });

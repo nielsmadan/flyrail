@@ -64,6 +64,19 @@ diagnostic.
   warning, `diagnostic` why a preview is not applicable.
 - `previewLoadoutRemoval(bundleId, location, store)` plans a source-free removal
   from the recorded installation; apply it with `applyLoadout`.
+- `inspectLoadoutRemoval(bundleId, location, store, { home, signal? })` checks
+  whether retiring any owned `[skills.<name>]` policy would leave a surviving
+  skill copy in another or moved participating source across `location.root` and
+  its inheriting profiles (including `.local` overrides and disconnected global
+  registries). It returns a frozen `LoadoutRemovalInspection` with
+  `retainedPolicies` (`LoadoutRetainedSkillPolicy` entries) and an optional
+  `diagnostic`.
+- `previewLoadoutGuardedRemoval(bundleId, location, store, { home, replaceModified?, signal? })`
+  returns an inapplicable `LoadoutPreview` with diagnostic code
+  `skill-policy-retained` (`conflict`) when a surviving copy still depends on a
+  retiring policy, or with the manifest/profile diagnostic on failure. When
+  removal is allowed, it attaches read preconditions so `applyLoadout` detects
+  concurrent profile, source, or skill changes.
 - `applyLoadout(preview, { lockTimeoutMs, signal })` revalidates the recorded
   reads and publishes. Cancellation follows the
   [lifecycle checkpoints](lifecycle.md#abortsignal): an abort seen up to the
@@ -129,6 +142,8 @@ with the same token to authorize any remaining retirements.
 | `LoadoutLocation::new`, accessors, `installation`                                                  | `new LoadoutLocation(...)`, properties, `installation(store)`                    |
 | `LoadoutOptions`                                                                                   | `LoadoutOptions` (`platform`, `hookRuntime`, `executionRoot`, `replaceModified`) |
 | `preview_loadout`, `preview_loadout_removal`                                                       | `previewLoadout`, `previewLoadoutRemoval`                                        |
+| `inspect_loadout_removal`, `preview_loadout_guarded_removal`                                       | `inspectLoadoutRemoval`, `previewLoadoutGuardedRemoval`                          |
+| `LoadoutRemovalInspection`, `LoadoutRetainedSkillPolicy`                                           | readonly interfaces with camel-case properties                                   |
 | `LoadoutPreview` accessors, `applicable`, `scope_notice`                                           | `LoadoutPreview` properties                                                      |
 | `LoadoutImpact`                                                                                    | `LoadoutImpact`                                                                  |
 | `apply_loadout`, `LoadoutResult`                                                                   | `applyLoadout`, `LoadoutResult` (`syncRequired`)                                 |

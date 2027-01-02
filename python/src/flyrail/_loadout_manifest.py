@@ -6,7 +6,12 @@ from pathlib import Path
 from typing import cast
 
 from flyrail._observation import ObservationFailure
-from flyrail._read_preconditions import ReadPrecondition, read_input
+from flyrail._read_preconditions import (
+    ReadPrecondition,
+    _has_dangling_prefix,
+    read_input,
+    read_listing,
+)
 from flyrail._validation import portable_path_key, validate_relative_path
 from flyrail.authority import _canonical_input
 from flyrail.targets import Agent
@@ -128,10 +133,25 @@ class Manifest:
 class Inputs:
     def __init__(self) -> None:
         self._reads: dict[Path, ReadPrecondition] = {}
+        self._listings: dict[Path, ReadPrecondition] = {}
 
     @property
     def preconditions(self) -> tuple[ReadPrecondition, ...]:
-        return tuple(self._reads.values())
+        return (*self._reads.values(), *self._listings.values())
+
+    def listing(self, path: Path, *, ignore: frozenset[str] = frozenset()) -> tuple[str, ...]:
+        try:
+            seen = read_listing(path, ignore=ignore)
+        except (OSError, ObservationFailure, RuntimeError, ValueError) as error:
+            raise LoadoutFailure("invalid-source", f"Cannot list {path}: {error}", path) from error
+        prior = self._listings.setdefault(path, seen)
+        if prior != seen:
+            raise LoadoutFailure(
+                "concurrent-change", f"{path} changed while reading the setup", path
+            )
+        if seen.listing is None:
+            raise LoadoutFailure("invalid-source", f"Cannot list {path}", path)
+        return seen.listing
 
     def physical(self, path: Path) -> Path:
         return self._reads[path].resolved
@@ -140,6 +160,8 @@ class Inputs:
         self, path: Path, code: str, *, within: Path | None = None
     ) -> tuple[ReadPrecondition, bytes | None]:
         try:
+            if _has_dangling_prefix(path):
+                raise LoadoutFailure(code, f"Dangling Loadout input at {path}", path)
             physical = _canonical_input(path)
             if within is not None and not physical.is_relative_to(within):
                 raise LoadoutFailure("escaped-path", f"{path} escapes {within}", path)

@@ -206,6 +206,8 @@ whether the requested content can be represented.
 | `inspect_loadout` | Read the recorded source installation by bundle ID, `LoadoutLocation`, and state store. |
 | `recover_loadout` | Recover interrupted source and confirmation transactions at the recorded location. |
 | `preview_loadout_removal` | Propose source-free removal at the recorded location for `apply_loadout`. |
+| `inspect_loadout_removal` | Inspect owned `[skills.<name>]` policies across `location.root()` and inheriting profiles using explicit `home`, without requiring `config.toml`; returns `LoadoutRemovalInspection` with canonical `LoadoutRetainedSkillPolicy` entries and an optional diagnostic. |
+| `preview_loadout_guarded_removal` | Plan removal while blocking retirement of owned `[skills.<name>]` policies still used by another or moved participating source (diagnostic `skill-policy-retained`, error code `Conflict`) or unverifiable profiles, and attaching read preconditions for `apply_loadout`. |
 | `inspect_loadout_activation` | Read the phase, settled token, retained runtime paths, and any error. |
 | `preview_loadout_confirmation` | Preview retirement for a token once all affected consumers have switched to the matching activation. |
 | `apply_loadout_confirmation` | Apply the preview and return a `LoadoutConfirmationResult` with lifecycle and activation observations. |

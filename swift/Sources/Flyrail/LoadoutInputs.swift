@@ -7,8 +7,28 @@ package struct LoadoutRead: Sendable, Hashable {
     let physical: ResourcePath
     let identity: [UInt64]?
     let digest: String?
+    let listing: [String]?
+    let ignore: Set<String>
+
+    init(
+        path: ResourcePath, physical: ResourcePath, identity: [UInt64]?,
+        digest: String?, listing: [String]? = nil, ignore: Set<String> = [],
+    ) {
+        self.path = path
+        self.physical = physical
+        self.identity = identity
+        self.digest = digest
+        self.listing = listing
+        self.ignore = ignore
+    }
 
     func require() throws {
+        if listing != nil {
+            guard let current = try? loadoutListing(path, expected: physical, ignore: ignore), current == self else {
+                throw nativeFailure(.concurrentChange, "Loadout routing input changed", path)
+            }
+            return
+        }
         guard let (current, _) = try? loadoutRead(path, expected: physical), current == self else {
             throw nativeFailure(.concurrentChange, "Loadout routing input changed", path)
         }
@@ -21,11 +41,47 @@ package struct LoadoutRead: Sendable, Hashable {
     }
 }
 
+private func loadoutListing(
+    _ path: ResourcePath, expected: ResourcePath? = nil, ignore: Set<String> = [],
+) throws -> LoadoutRead {
+    let physical = try NativeTransactionDirectory.physicalLocation(path)
+    if let expected, physical != expected {
+        throw nativeFailure(.concurrentChange, "Loadout input path changed", path)
+    }
+    guard let metadata = try NativeFilesystem.metadata(physical), metadata.st_mode & S_IFMT == S_IFDIR else {
+        throw nativeFailure(.concurrentChange, "Loadout directory changed", path)
+    }
+    let stamp = NativeStamp(metadata)
+    let identity = [stamp.device, stamp.inode, UInt64(stamp.mode), UInt64(stamp.uid), UInt64(stamp.gid)]
+    let entries = try FileManager.default.contentsOfDirectory(atPath: physical.displayString)
+    let names = entries.filter { name in
+        guard !name.hasPrefix("."), name.lowercased().hasSuffix(".toml"), !ignore.contains(name) else {
+            return false
+        }
+        var meta = stat()
+        let entryPath = physical.displayString + "/" + name
+        if (try? NativeFilesystem.withName(Array(entryPath.utf8)) { lstat($0, &meta) }) == 0,
+           meta.st_mode & S_IFMT == S_IFDIR
+        {
+            return false
+        }
+        return true
+    }.sorted(by: utf8Less)
+    guard let after = try NativeFilesystem.metadata(physical), NativeStamp(after) == stamp,
+          try NativeTransactionDirectory.physicalLocation(path) == physical
+    else {
+        throw nativeFailure(.concurrentChange, "Loadout input path changed", path)
+    }
+    return LoadoutRead(
+        path: path, physical: physical, identity: identity, digest: nil, listing: names, ignore: ignore,
+    )
+}
+
 package func loadoutContains(_ root: ResourcePath, _ path: ResourcePath) -> Bool {
     path == root || path.platformBytes.starts(with: root.platformBytes + [47])
 }
 
-private func hasDanglingPrefix(_ path: ResourcePath) throws -> Bool {
+package func hasDanglingPrefix(_ path: ResourcePath) throws -> Bool {
     var current = path.platformBytes
     while !current.isEmpty {
         var logical = stat()
@@ -54,6 +110,9 @@ private func hasDanglingPrefix(_ path: ResourcePath) throws -> Bool {
 private func loadoutRead(
     _ path: ResourcePath, within root: ResourcePath? = nil, expected: ResourcePath? = nil,
 ) throws -> (LoadoutRead, Data?) {
+    if try hasDanglingPrefix(path) {
+        throw nativeFailure(.unsafePath, "Dangling Loadout input", path)
+    }
     let physical = try NativeTransactionDirectory.physicalLocation(path)
     if let expected, physical != expected {
         throw nativeFailure(.concurrentChange, "Loadout input path changed", path)
@@ -62,9 +121,6 @@ private func loadoutRead(
         throw LoadoutDiagnostic("escaped-path", "Loadout input escapes its declared source", path)
     }
     guard let metadata = try NativeFilesystem.metadata(physical) else {
-        if try hasDanglingPrefix(path) {
-            throw nativeFailure(.unsafePath, "Dangling Loadout input", path)
-        }
         return (LoadoutRead(path: path, physical: physical, identity: nil, digest: nil), nil)
     }
     let stamp = NativeStamp(metadata)
@@ -90,9 +146,25 @@ private func loadoutRead(
 
 package struct LoadoutInputs {
     private var observations: [ResourcePath: LoadoutRead] = [:]
+    private var listings: [ResourcePath: LoadoutRead] = [:]
 
     var conditions: [LoadoutRead] {
-        observations.values.sorted { $0.path.platformBytes.lexicographicallyPrecedes($1.path.platformBytes) }
+        (Array(observations.values) + Array(listings.values)).sorted {
+            $0.path.platformBytes.lexicographicallyPrecedes($1.path.platformBytes)
+        }
+    }
+
+    mutating func listing(_ path: ResourcePath, ignore: Set<String> = []) throws -> [String] {
+        let stamp: LoadoutRead
+        do {
+            stamp = try loadoutListing(path, ignore: ignore)
+        } catch {
+            throw LoadoutDiagnostic("invalid-source", "Cannot list Loadout directory: \(error)", path)
+        }
+        if let previous = listings.updateValue(stamp, forKey: path), previous != stamp {
+            throw LoadoutDiagnostic("concurrent-change", "Loadout directory changed during scan", path)
+        }
+        return stamp.listing ?? []
     }
 
     func observedFile(_ path: ResourcePath) -> Bool {
@@ -168,7 +240,8 @@ package func loadoutSourcePath(
         return home
     }
     if raw.hasPrefix("~/") {
-        return try ResourcePath(home.displayString + "/" + raw.dropFirst(2))
+        let suffix = String(raw.dropFirst(2).drop { $0 == "/" })
+        return suffix.isEmpty ? home : try appendPath(home, suffix)
     }
     guard !raw.isEmpty, !raw.hasPrefix("~") else { throw FlyrailValueError("Use ~/ for the explicit home directory") }
     if raw.hasPrefix("/") {

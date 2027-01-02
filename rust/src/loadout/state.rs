@@ -75,7 +75,7 @@ fn member_ids<'a>(
         .map_or(&[], |(_, ids)| ids.as_slice())
 }
 
-fn recorded_claims<'a>(
+pub(super) fn recorded_claims<'a>(
     index: &'a Index,
     receipt: &'a Receipt,
     retained: &'a [(ResourceRef, Vec<String>)],

@@ -2,6 +2,7 @@ package flyrail
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -724,5 +725,256 @@ func TestLoadoutDanglingRegistryParentSymlinkReportsInvalidRegistry(t *testing.T
 	}
 	if found.Status != LoadoutInvalid || found.Diagnostic == nil || found.Diagnostic.Code != "invalid-registry" {
 		t.Fatalf("dangling registry discovery: %+v", found)
+	}
+}
+
+func TestLoadoutSharedSkillRemovalGuards(t *testing.T) {
+	type guardRetained struct {
+		Skill           string
+		Manifest        string
+		Profile         string
+		ProfileManifest string `json:"profile_manifest"`
+		SourceName      string `json:"source_name"`
+		SkillPath       string `json:"skill_path"`
+	}
+	type guardMutations struct {
+		Delete  []string
+		Move    []struct{ From, To string }
+		Write   map[string]string
+		Symlink map[string]string
+	}
+	var vectors struct {
+		Guards []struct {
+			Name            string
+			Files           map[string]string
+			Source          string
+			Harnesses       []Agent
+			AfterInstall    guardMutations `json:"after_install"`
+			ReplaceModified bool           `json:"replace_modified"`
+			Code            *string
+			Retained        []guardRetained
+			PolicyKept      bool   `json:"policy_kept"`
+			PolicyManifest  string `json:"policy_manifest"`
+		} `json:"skill_removal_guards"`
+	}
+	if err := json.Unmarshal(fixture(t, "loadout.json"), &vectors); err != nil {
+		t.Fatal(err)
+	}
+	for _, vector := range vectors.Guards {
+		t.Run(vector.Name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, data := range vector.Files {
+				loadoutFixtureFile(t, root, path, data)
+			}
+			home := filepath.Join(root, "home")
+			state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, err := DiscoverLoadout(home, "", nil)
+			if err != nil || found.Setup == nil {
+				t.Fatalf("discover: %+v %v", found, err)
+			}
+			selected, err := found.Setup.Select(vector.Source, vector.Harnesses, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, err := PreviewLoadout(t.Context(), loadoutCaseAliasSkill(t, "1"), selected, state, LoadoutOptions{Platform: PlatformMacOS})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result := ApplyLoadout(t.Context(), first, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+				t.Fatalf("install failed: %+v", result.Lifecycle.Err)
+			}
+			for _, rel := range vector.AfterInstall.Delete {
+				if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, move := range vector.AfterInstall.Move {
+				to := filepath.Join(root, move.To)
+				if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(root, move.From), to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for rel, content := range vector.AfterInstall.Write {
+				loadoutFixtureFile(t, root, rel, content)
+			}
+			for rel, target := range vector.AfterInstall.Symlink {
+				link := filepath.Join(root, rel)
+				if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(root, target), link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inspection, err := InspectLoadoutRemoval(t.Context(), "toolbox", first.Location(), state, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(inspection.RetainedPolicies) != len(vector.Retained) {
+				t.Fatalf("retained count: got %+v, want %+v", inspection.RetainedPolicies, vector.Retained)
+			}
+			for i, want := range vector.Retained {
+				got := inspection.RetainedPolicies[i]
+				wantManifest, err := filepath.EvalSymlinks(filepath.Join(root, want.Manifest))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantProfileManifest, err := filepath.EvalSymlinks(filepath.Join(root, want.ProfileManifest))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantPath, err := filepath.EvalSymlinks(filepath.Join(root, want.SkillPath))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Skill != want.Skill || got.Manifest != wantManifest || got.Profile != want.Profile ||
+					got.ProfileManifest != wantProfileManifest || got.SourceName != want.SourceName || got.SkillPath != wantPath {
+					t.Fatalf("retained[%d]: got %+v, want %+v", i, got, want)
+				}
+			}
+			var wantCode string
+			if vector.Code != nil {
+				wantCode = *vector.Code
+			}
+			wantInspectionCode := wantCode
+			if wantCode == "skill-policy-retained" {
+				wantInspectionCode = ""
+			}
+			gotInspectionCode := ""
+			if inspection.Diagnostic != nil {
+				gotInspectionCode = inspection.Diagnostic.Code
+			}
+			if gotInspectionCode != wantInspectionCode {
+				t.Fatalf("inspection diagnostic: got %+v, want %q", inspection.Diagnostic, wantInspectionCode)
+			}
+			plan, err := PreviewLoadoutGuardedRemoval(t.Context(), "toolbox", first.Location(), state, home, vector.ReplaceModified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotPlanCode := ""
+			if plan.Diagnostic() != nil {
+				gotPlanCode = plan.Diagnostic().Code
+			}
+			if gotPlanCode != wantCode {
+				t.Fatalf("plan diagnostic: got %+v, want %q", plan.Diagnostic(), wantCode)
+			}
+			policyRel := vector.PolicyManifest
+			if policyRel == "" {
+				policyRel = "setup/loadout.toml"
+			}
+			if wantCode != "" {
+				if plan.Applicable() || ApplyLoadout(t.Context(), plan, LockOptions{}).Lifecycle.Status != StatusFailed {
+					t.Fatalf("expected guarded removal to fail")
+				}
+				if plan.Lifecycle().Err() == nil {
+					t.Fatalf("expected lifecycle error")
+				}
+				if wantCode == "skill-policy-retained" {
+					firstWant := vector.Retained[0]
+					wantMsg := fmt.Sprintf("Skill policy for '%s' is still used by source '%s' in profile '%s'", firstWant.Skill, firstWant.SourceName, firstWant.Profile)
+					wantPath, err := filepath.EvalSymlinks(filepath.Join(root, firstWant.SkillPath))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if plan.Diagnostic().Message != wantMsg || plan.Diagnostic().Path != wantPath || plan.Lifecycle().Err().Code != CodeConflict {
+						t.Fatalf("unexpected retained diagnostic: %+v err=%+v", plan.Diagnostic(), plan.Lifecycle().Err())
+					}
+				} else {
+					wantErrCode := CodeUnsupported
+					if wantCode == "concurrent-change" {
+						wantErrCode = CodeConcurrentChange
+					}
+					if plan.Lifecycle().Err().Code != wantErrCode {
+						t.Fatalf("unexpected error code: got %s want %s", plan.Lifecycle().Err().Code, wantErrCode)
+					}
+				}
+			} else {
+				if !plan.Applicable() || ApplyLoadout(t.Context(), plan, LockOptions{}).Lifecycle.Status != StatusApplied {
+					t.Fatalf("expected guarded removal to succeed")
+				}
+				if _, err := os.Stat(filepath.Join(first.Location().SourcePath(), "skills", "review", "SKILL.md")); !os.IsNotExist(err) {
+					t.Fatalf("expected owned skill tree removed, stat err=%v", err)
+				}
+			}
+			manifest, err := os.ReadFile(filepath.Join(root, policyRel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(manifest), "skills.review") != vector.PolicyKept {
+				t.Fatalf("policy kept mismatch: %s", manifest)
+			}
+		})
+	}
+}
+
+func TestLoadoutGuardedRemovalDetectsConcurrentChanges(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	source := filepath.Join(root, "setup")
+	loadoutFixtureFile(t, root, "home/.config/loadout/config.toml", "source = '{root}/setup'\n")
+	loadoutFixtureFile(t, root, "setup/loadout.toml", "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n")
+	if err := os.MkdirAll(filepath.Join(root, "shared"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.NewDirectoryStore(t.Context(), filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := DiscoverLoadout(home, "", nil)
+	if err != nil || found.Setup == nil {
+		t.Fatalf("discover: %+v %v", found, err)
+	}
+	selected, err := found.Setup.Select("local", []Agent{AgentClaude}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := PreviewLoadout(t.Context(), loadoutCaseAliasSkill(t, "1"), selected, state, LoadoutOptions{Platform: PlatformMacOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := ApplyLoadout(t.Context(), first, LockOptions{}); result.Lifecycle.Status != StatusApplied {
+		t.Fatalf("install failed: %+v", result.Lifecycle.Err)
+	}
+
+	planProfile, err := PreviewLoadoutGuardedRemoval(t.Context(), "toolbox", first.Location(), state, home, false)
+	if err != nil || !planProfile.Applicable() {
+		t.Fatalf("profile plan: %+v %v", planProfile, err)
+	}
+	loadoutFixtureFile(t, root, "work-ext/skills/review/SKILL.md", "# review\n")
+	loadoutFixtureFile(t, root, "setup/work.toml", "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n")
+	resProfile := ApplyLoadout(t.Context(), planProfile, LockOptions{}).Lifecycle
+	if resProfile.Status != StatusFailed || resProfile.Err == nil || resProfile.Err.Code != CodeConcurrentChange {
+		t.Fatalf("expected concurrent change for profile: %+v", resProfile)
+	}
+	if data, err := os.ReadFile(filepath.Join(source, "loadout.toml")); err != nil || !strings.Contains(string(data), "skills.review") {
+		t.Fatalf("policy missing after failed profile race: %s %v", data, err)
+	}
+
+	if err := os.Remove(filepath.Join(source, "work.toml")); err != nil {
+		t.Fatal(err)
+	}
+	planSkill, err := PreviewLoadoutGuardedRemoval(t.Context(), "toolbox", first.Location(), state, home, false)
+	if err != nil || !planSkill.Applicable() {
+		t.Fatalf("skill plan: %+v %v", planSkill, err)
+	}
+	loadoutFixtureFile(t, root, "shared/skills/review/SKILL.md", "# review\n")
+	resSkill := ApplyLoadout(t.Context(), planSkill, LockOptions{}).Lifecycle
+	if resSkill.Status != StatusFailed || resSkill.Err == nil || resSkill.Err.Code != CodeConcurrentChange {
+		t.Fatalf("expected concurrent change for skill: %+v", resSkill)
+	}
+	if data, err := os.ReadFile(filepath.Join(source, "loadout.toml")); err != nil || !strings.Contains(string(data), "skills.review") {
+		t.Fatalf("policy missing after failed skill race: %s %v", data, err)
 	}
 }

@@ -96,10 +96,12 @@ pub use lifecycle::{
 pub use loadout::{
     LoadoutActivationObservation, LoadoutActivationToken, LoadoutConfirmationPreview,
     LoadoutConfirmationResult, LoadoutDestination, LoadoutDiagnostic, LoadoutDiscovery,
-    LoadoutHarness, LoadoutImpact, LoadoutLocation, LoadoutOptions, LoadoutPreview, LoadoutResult,
-    LoadoutSelector, LoadoutSetup, LoadoutSource, apply_loadout, apply_loadout_confirmation,
-    discover_loadout, inspect_loadout, inspect_loadout_activation, preview_loadout,
-    preview_loadout_confirmation, preview_loadout_removal, recover_loadout,
+    LoadoutHarness, LoadoutImpact, LoadoutLocation, LoadoutOptions, LoadoutPreview,
+    LoadoutRemovalInspection, LoadoutResult, LoadoutRetainedSkillPolicy, LoadoutSelector,
+    LoadoutSetup, LoadoutSource, apply_loadout, apply_loadout_confirmation, discover_loadout,
+    inspect_loadout, inspect_loadout_activation, inspect_loadout_removal, preview_loadout,
+    preview_loadout_confirmation, preview_loadout_guarded_removal, preview_loadout_removal,
+    recover_loadout,
 };
 pub use mcp_translation::UnsupportedTranslation;
 pub use models::{BundleEntry, BundleIdentity, OperationStatus, SkillSpec};

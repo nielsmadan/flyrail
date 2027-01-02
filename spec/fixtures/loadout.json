@@ -669,5 +669,629 @@
       ],
       "code": "source-collision"
     }
+  ],
+  "skill_removal_guards": [
+    {
+      "name": "clean-removal-disconnected",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "delete": [
+          "home/.config/loadout/config.toml"
+        ]
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "moved-external-source-replace-modified",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-old'\n[claude]\n",
+        "ext-old/.keep": ""
+      },
+      "source": "ext",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "move": [
+          {
+            "from": "ext-old",
+            "to": "ext-new"
+          }
+        ],
+        "write": {
+          "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-new'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": true,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "ext",
+          "skill_path": "ext-new/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "moved-external-source-without-replace-modified",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-old'\n[claude]\n",
+        "ext-old/.keep": ""
+      },
+      "source": "ext",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "move": [
+          {
+            "from": "ext-old",
+            "to": "ext-new"
+          }
+        ],
+        "write": {
+          "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-new'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "ext",
+          "skill_path": "ext-new/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "moved-external-source-removed-then-clean",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-old'\n[claude]\n",
+        "ext-old/.keep": ""
+      },
+      "source": "ext",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "delete": [
+          "ext-old"
+        ],
+        "write": {
+          "ext-new/.keep": "",
+          "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-new'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": true,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "home-relative-moved-source",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-old'\n[claude]\n",
+        "ext-old/.keep": ""
+      },
+      "source": "ext",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "delete": [
+          "home/.config/loadout/config.toml"
+        ],
+        "move": [
+          {
+            "from": "ext-old",
+            "to": "home/moved-ext"
+          }
+        ],
+        "write": {
+          "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '~/moved-ext'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": true,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "ext",
+          "skill_path": "home/moved-ext/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "second-copy-intact-disconnected",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "delete": [
+          "home/.config/loadout/config.toml"
+        ],
+        "write": {
+          "shared/skills/review/SKILL.md": "# review\n",
+          "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "shared",
+          "skill_path": "shared/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "non-participating-source-ignored",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "notes/skills/review/SKILL.md": "# review\n",
+          "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'notes'\npath = '../notes'\nuse = ['instructions']\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "inheriting-child-profile-retains-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "delete": [
+          "home/.config/loadout/config.toml"
+        ],
+        "write": {
+          "work-ext/skills/review/SKILL.md": "# review\n",
+          "setup/work.toml": "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "work",
+          "profile_manifest": "setup/work.toml",
+          "source_name": "work-ext",
+          "skill_path": "work-ext/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "inheriting-grandchild-profile-retains-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "team-ext/skills/review/SKILL.md": "# review\n",
+          "setup/work.toml": "extends = 'default'\n",
+          "setup/team.toml": "extends = 'work'\n[[source]]\nname = 'team-ext'\npath = '../team-ext'\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "team",
+          "profile_manifest": "setup/team.toml",
+          "source_name": "team-ext",
+          "skill_path": "team-ext/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "multiple-retained-sorted-by-utf8-bytes",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-old'\n[claude]\n",
+        "ext-old/.keep": ""
+      },
+      "source": "ext",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "move": [
+          {
+            "from": "ext-old",
+            "to": "ext-new"
+          }
+        ],
+        "write": {
+          "ext-new/skills/review.local/SKILL.md": "# local override\n",
+          "setup/loadout.toml": "[[source]]\nname = 'ext'\npath = '../ext-new'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\n"
+        }
+      },
+      "replace_modified": true,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "ext",
+          "skill_path": "ext-new/skills/review.local/SKILL.md"
+        },
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "ext",
+          "skill_path": "ext-new/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "child-profile-removes-policy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "work-ext/skills/review/SKILL.md": "# review\n",
+          "setup/work.toml": "extends = 'default'\nremove = ['skills.review']\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n"
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "child-profile-replaces-sources-without-skills",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "work-ext/skills/review/SKILL.md": "# review\n",
+          "setup/work.toml": "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\nuse = ['instructions']\n"
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "skills-slice-disabled-profile-skipped",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "ns-ext/skills/review/SKILL.md": "# review\n",
+          "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n[skills.review]\nrender = false\n",
+          "setup/noskills.toml": "extends = 'default'\n[claude]\nskills = false\n[[source]]\nname = 'ns-ext'\npath = '../ns-ext'\n"
+        }
+      },
+      "replace_modified": true,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "standalone-non-inheriting-profile-ignored",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "other-ext/skills/review/SKILL.md": "# review\n",
+          "setup/standalone.toml": "[[source]]\nname = 'other-ext'\npath = '../other-ext'\n[claude]\n"
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "local-override-in-same-source",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "setup/skills/review.local/SKILL.md": "# local override\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "local",
+          "skill_path": "setup/skills/review.local/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "renamed-policy-surviving-copy",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "shared/skills/review/SKILL.md": "# review\n",
+          "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n[skills.review]\nharnesses = [\"claude\"]\nrender = false\nname = 'review-alias'\n"
+        }
+      },
+      "replace_modified": true,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/loadout.toml",
+          "profile": "default",
+          "profile_manifest": "setup/loadout.toml",
+          "source_name": "shared",
+          "skill_path": "shared/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true
+    },
+    {
+      "name": "non-default-profile-policy-grandchild",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\nprofile = 'work'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n",
+        "setup/work.toml": "extends = 'default'\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "team-ext/skills/review/SKILL.md": "# review\n",
+          "setup/team.toml": "extends = 'work'\n[[source]]\nname = 'team-ext'\npath = '../team-ext'\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "skill-policy-retained",
+      "retained": [
+        {
+          "skill": "review",
+          "manifest": "setup/work.toml",
+          "profile": "team",
+          "profile_manifest": "setup/team.toml",
+          "source_name": "team-ext",
+          "skill_path": "team-ext/skills/review/SKILL.md"
+        }
+      ],
+      "policy_kept": true,
+      "policy_manifest": "setup/work.toml"
+    },
+    {
+      "name": "malformed-sibling-profile",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "setup/broken.toml": "extends = [\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "invalid-profile",
+      "retained": [],
+      "policy_kept": true
+    },
+    {
+      "name": "cyclic-sibling-profile",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "setup/a.toml": "extends = 'b'\n",
+          "setup/b.toml": "extends = 'a'\n"
+        }
+      },
+      "replace_modified": false,
+      "code": "profile-cycle",
+      "retained": [],
+      "policy_kept": true
+    },
+    {
+      "name": "escaped-sibling-profile",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "outside.toml": "extends = 'default'\n"
+        },
+        "symlink": {
+          "setup/escaped.toml": "outside.toml"
+        }
+      },
+      "replace_modified": false,
+      "code": "escaped-path",
+      "retained": [],
+      "policy_kept": true
+    },
+    {
+      "name": "dangling-sibling-profile",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "symlink": {
+          "setup/dangling.toml": "missing.toml"
+        }
+      },
+      "replace_modified": false,
+      "code": "invalid-profile",
+      "retained": [],
+      "policy_kept": true
+    },
+    {
+      "name": "hidden-dotfile-and-toml-dir-ignored",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "setup/.hidden.toml": "extends = [\n",
+          "setup/subdir.toml/.keep": ""
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    },
+    {
+      "name": "non-profile-data-files-ignored",
+      "files": {
+        "home/.config/loadout/config.toml": "source = '{root}/setup'\n",
+        "setup/loadout.toml": "[[source]]\nname = 'local'\npath = '.'\n[claude]\n"
+      },
+      "source": "local",
+      "harnesses": [
+        "claude"
+      ],
+      "after_install": {
+        "write": {
+          "setup/mcp.toml": "[server]\ntransport = 'stdio'\ncommand = 'echo'\n",
+          "setup/permissions.toml": "[mcp]\nallow = ['server/*']\n",
+          "setup/mcp-permissions.toml": "allow = []\n"
+        }
+      },
+      "replace_modified": false,
+      "code": null,
+      "retained": [],
+      "policy_kept": false
+    }
   ]
 }
