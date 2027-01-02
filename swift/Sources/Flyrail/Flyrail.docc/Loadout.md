@@ -96,6 +96,20 @@ by `applyLoadout`. These calls address the original installation even if the
 registration changes or the bundle directory disappears. Successful removal
 also requires sync for the generated destinations to reflect the source changes.
 
+To avoid retiring an owned `[skills.<name>]` policy that a moved or second
+participating source (or `.local` override) across `location.root` and its
+inheriting profiles still needs, call `inspectLoadoutRemoval(bundleID:location:store:home:)`
+or `previewLoadoutGuardedRemoval(bundleID:location:store:home:replaceModified:)`.
+Both inspect `location.root` directly using the explicit `home` (no
+`config.toml` required). `inspectLoadoutRemoval` returns a
+``LoadoutRemovalInspection`` with canonically sorted
+``LoadoutRetainedSkillPolicy`` entries and an optional diagnostic.
+`previewLoadoutGuardedRemoval` returns an inapplicable ``LoadoutPreview`` with
+diagnostic code `skill-policy-retained` (error code `conflict`) when any
+surviving copy remains, or attaches read preconditions (including the root
+`*.toml` listing) so `applyLoadout` detects concurrent changes when removal is
+allowed.
+
 Source changes retire only claims that match recorded Loadout membership and
 authority-bound receipts. A dropped destination keeps unmatched claims and
 their content. A desired destination with an unmatched same-bundle claim

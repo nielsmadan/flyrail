@@ -241,6 +241,23 @@ location, lifecycle result, and `sync_required` flag. `inspect_loadout`,
 | `inspect_loadout_activation(bundle_id, location, store)` | `LoadoutActivationObservation(phase, token, retained_assets, error)` |
 | `preview_loadout_confirmation(token, location, store)` | `LoadoutConfirmationPreview(location, token, lifecycle)` |
 | `apply_loadout_confirmation(plan, *, lock_timeout=0)` | `LoadoutConfirmationResult(location, lifecycle, activation)` |
+| `inspect_loadout_removal(bundle_id, location, store, *, home)` | `LoadoutRemovalInspection(location, retained_policies, diagnostic)` |
+| `preview_loadout_guarded_removal(bundle_id, location, store, *, home, replace_modified=False)` | `LoadoutPreview` |
+
+`inspect_loadout_removal` and `preview_loadout_guarded_removal` check whether
+retiring any owned `[skills.<name>]` policy would leave a surviving skill copy
+in another or moved participating source across `location.root` and its
+inheriting sibling profiles, including `.local` overrides and disconnected
+global registries. `home` is explicit and resolves `~/` source paths. Each
+entry in `retained_policies` is a `LoadoutRetainedSkillPolicy(skill, manifest,
+profile, profile_manifest, source_name, skill_path)` ordered canonically.
+`preview_loadout_removal` keeps its source-free signature and behavior.
+`preview_loadout_guarded_removal` returns an inapplicable preview with
+diagnostic code `skill-policy-retained` (error code `CONFLICT`) when a policy is
+still needed for either `replace_modified=False` or `True`, or the underlying
+manifest, profile, or concurrent-change diagnostic when verification fails. When
+removal is allowed, it attaches captured read preconditions (including the
+`location.root` `*.toml` listing) so `apply_loadout` detects concurrent changes.
 
 `LoadoutActivationToken(bundle_id, context_digest, activation_id)` is an
 immutable snapshot. A host can persist the three strings and reconstruct the

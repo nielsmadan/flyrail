@@ -110,6 +110,73 @@ later accept only `harnesses` and refuse a manifest that uses `agents`.
 - An earlier Flyrail cannot discover a setup that uses `harnesses`. It can still
   remove its installations, because removal does not read the manifest's routes.
 
+### Skill policy retention guard
+
+Removing a Loadout skill installation retires its owned `[skills.<name>]` policy
+from the recorded manifest. When the source directory has moved on disk, when a
+second participating source in the active profile or an inheriting profile holds
+a skill with that name, or when a `.local` override exists, retiring the policy
+would leave the surviving skill unscoped on the next Loadout sync.
+
+The existing `preview_loadout_removal` stays source-free and keeps its signature
+and default behavior. Two immutable inspection and guarded-removal APIs inspect
+the global root directly, without requiring `config.toml` to be present:
+
+| Value | Fields |
+| --- | --- |
+| `LoadoutRetainedSkillPolicy` | `skill`, `manifest`, `profile`, `profile_manifest`, `source_name`, `skill_path` |
+| `LoadoutRemovalInspection` | `location`, `retained_policies`, optional `diagnostic` |
+
+- `inspect_loadout_removal(bundle_id, location, store, *, home)` reads the
+  installation's recorded index and receipts under the store locks (never
+  mutating state) and identifies retiring `[skills.<name>]` structured claims on
+  manifests directly inside canonical `location.root` (including legacy `agents`
+  policies). When no owned skill policies would be retired (including an
+  untracked bundle), it returns empty `retained_policies` and no diagnostic.
+- Otherwise it scans canonical `location.root` directly without consulting the
+  global registry, resolving `~/` source paths against the explicit `home`:
+  - Read `loadout.toml` and immediate sibling `*.toml` profile manifests,
+    skipping hidden dotfiles, directories, and Loadout's non-profile data files
+    (`mcp.toml`, `permissions.toml`, `mcp-permissions.toml`).
+  - A sibling that is unreadable, malformed UTF-8/TOML, a dangling or escaping
+    symlink, has an invalid or cyclic `extends` chain, or fails manifest
+    validation produces the corresponding `LoadoutDiagnostic` and blocks guarded
+    removal.
+  - Load `loadout.toml`, any manifest in the retiring policies, and any sibling
+    declaring `extends`. Skip profiles whose inheritance chain does not include
+    a retiring policy's manifest, whose effective `skills.<name>` declarations
+    no longer include that manifest (for example after `remove`), or that have
+    no harness with the `skills` slice active.
+  - For each effective participating source (`skills` in `use`, defaulting to
+    all categories), check `skills/<name>/SKILL.md` and
+    `skills/<name>.local/SKILL.md`, following symlinks and canonicalizing paths
+    for case-insensitive filesystems. Ignore only a `SKILL.md` whose canonical
+    physical path lies inside an owned skill subtree being removed by this
+    installation. Record every surviving match, sorted in canonical UTF-8 byte
+    order of `(manifest, skill, profile, profile_manifest, source_name,
+    skill_path)`.
+- `preview_loadout_guarded_removal(bundle_id, location, store, *, home, replace_modified=False)`
+  runs the normal source-free removal preview together with the retention guard
+  and returns a `LoadoutPreview` usable with `apply_loadout`:
+  - If any surviving skill copy is found (for either `replace_modified=False` or
+    `replace_modified=True`), return an inapplicable preview with diagnostic
+    code `skill-policy-retained`, error code `conflict`, path set to the first
+    retained `skill_path`, and exact message:
+    `Skill policy for '<skill>' is still used by source '<source_name>' in profile '<profile>'`.
+  - If manifest/profile/root inspection fails (and the lifecycle preview is not
+    already blocked by a store/recovery error, including per-resource
+    `recovery_paths` or `invalid_state`/`io_error`/`busy`/`recovery_needed`
+    errors), return an inapplicable preview with that `LoadoutDiagnostic`
+    (mapping `concurrent-change` to `concurrent_change` and other validation
+    codes to `unsupported`).
+  - When removal is allowed, attach all captured read preconditions (including a
+    listing precondition on immediate profile candidate `*.toml` filenames in
+    `location.root`, excluding non-profile data files not in the retiring policy
+    manifests and files inside owned skill subtrees being deleted, and directory
+    preconditions on skipped `*.toml` subdirectories) so `apply_loadout` refuses
+    with `concurrent_change` if profiles, sources, or surviving skills change
+    before apply.
+
 ## Lifecycle
 
 Planning reads the route and its relevant inputs and reports the proposed

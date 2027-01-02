@@ -136,7 +136,9 @@ describe('public exports', () => {
       'applyLoadout',
       'discoverLoadout',
       'inspectLoadout',
+      'inspectLoadoutRemoval',
       'previewLoadout',
+      'previewLoadoutGuardedRemoval',
       'previewLoadoutRemoval',
       'recoverLoadout',
     ];

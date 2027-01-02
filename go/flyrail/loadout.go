@@ -1,10 +1,12 @@
 package flyrail
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -594,6 +596,441 @@ func PreviewLoadoutRemoval(ctx context.Context, bundleID string, location Loadou
 	plan := &LoadoutPreview{location: location, lifecycle: p}
 	plan.setLifecycleDiagnostic()
 	return plan, nil
+}
+
+// LoadoutRetainedSkillPolicy identifies a surviving skill copy still governed by a retiring policy.
+type LoadoutRetainedSkillPolicy struct {
+	Skill           string
+	Manifest        string
+	Profile         string
+	ProfileManifest string
+	SourceName      string
+	SkillPath       string
+}
+
+// LoadoutRemovalInspection reports surviving skill copies or diagnostics blocking guarded removal.
+type LoadoutRemovalInspection struct {
+	Location         LoadoutLocation
+	RetainedPolicies []LoadoutRetainedSkillPolicy
+	Diagnostic       *LoadoutDiagnostic
+}
+
+type retiringPolicyKey struct {
+	manifest string
+	skill    string
+}
+
+var nonProfileTOML = []string{"mcp.toml", "permissions.toml", "mcp-permissions.toml"}
+
+func isBlockingLifecycleCode(code ErrorCode) bool {
+	return code == CodeRecoveryNeeded || code == CodeInvalidState || code == CodeIOError || code == CodeBusy
+}
+
+func hasLifecycleBlock(lifecycle *LifecyclePreview) bool {
+	if lifecycle.err != nil && isBlockingLifecycleCode(lifecycle.err.Code) {
+		return true
+	}
+	for _, resource := range lifecycle.resources {
+		if len(resource.RecoveryPaths()) > 0 || (resource.Err() != nil && isBlockingLifecycleCode(resource.Err().Code)) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalLoadoutSafe(path string) string {
+	if physical, err := canonicalLoadoutPath(path); err == nil {
+		return physical
+	}
+	return path
+}
+
+func compareRetainedPolicies(a, b LoadoutRetainedSkillPolicy) int {
+	for _, pair := range [][2]string{
+		{a.Manifest, b.Manifest},
+		{a.Skill, b.Skill},
+		{a.Profile, b.Profile},
+		{a.ProfileManifest, b.ProfileManifest},
+		{a.SourceName, b.SourceName},
+		{a.SkillPath, b.SkillPath},
+	} {
+		if order := cmp.Compare(pair[0], pair[1]); order != 0 {
+			return order
+		}
+	}
+	return 0
+}
+
+func collectRetiringPolicies(ctx context.Context, bundleID string, location LoadoutLocation, target *InstallationTarget) (map[retiringPolicyKey]bool, []string, *LoadoutDiagnostic, *TargetError) {
+	canonicalRoot := canonicalLoadoutSafe(location.root)
+	recorded, refs, held, failed := lockLoadoutSnapshot(ctx, bundleID, target, 0, nil)
+	if failed != nil {
+		return nil, nil, nil, failed
+	}
+	defer func() { _ = held.Unlock() }()
+	if recorded == nil {
+		return nil, nil, nil, nil
+	}
+	retiring := make(map[retiringPolicyKey]bool)
+	ownedDirs := make(map[string]bool)
+	for _, ref := range refs {
+		receipt, err := readReceipt(ctx, target.store, ref)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if receipt == nil {
+			continue
+		}
+		if !resourceRefsEqual(receipt.resource, ref) {
+			return nil, nil, nil, failure(CodeInvalidState, "Receipt does not match recorded resource authority", ref.Destination)
+		}
+		var owned []ownedClaim
+		for _, item := range receipt.claims {
+			if recordedLoadoutClaim(*recorded, ref, item) {
+				owned = append(owned, item)
+			}
+		}
+		if len(owned) == 0 {
+			continue
+		}
+		switch ref.Kind {
+		case ResourceDocument:
+			if canonicalLoadoutSafe(filepath.Dir(ref.Destination)) != canonicalRoot || !strings.EqualFold(filepath.Ext(ref.Destination), ".toml") {
+				continue
+			}
+			canonicalDest := canonicalLoadoutSafe(ref.Destination)
+			if filepath.Dir(canonicalDest) != canonicalRoot {
+				return nil, nil, loadoutIssue("escaped-path", "Policy manifest escapes global Loadout root", ref.Destination), nil
+			}
+			for _, item := range owned {
+				if item.claim.kind != OwnershipStructured {
+					continue
+				}
+				selector, ok := item.claim.selector.(Selector)
+				if !ok {
+					continue
+				}
+				parts := selector.Parts()
+				if len(parts) != 2 {
+					continue
+				}
+				first, okFirst := parts[0].(Key)
+				second, okSecond := parts[1].(Key)
+				if okFirst && okSecond && first.Name() == "skills" {
+					retiring[retiringPolicyKey{manifest: canonicalDest, skill: second.Name()}] = true
+				}
+			}
+		case ResourceSkillContainer:
+			for _, item := range owned {
+				if item.claim.kind != OwnershipSubtree {
+					continue
+				}
+				subtree, ok := item.claim.selector.(SubtreeSelector)
+				if ok {
+					ownedDirs[canonicalLoadoutSafe(filepath.Join(ref.Destination, string(subtree)))] = true
+				}
+			}
+		case ResourceTree:
+			ownedDirs[canonicalLoadoutSafe(ref.Destination)] = true
+		}
+	}
+	return retiring, slices.Sorted(maps.Keys(ownedDirs)), nil, nil
+}
+
+func scanRetainedPolicies(location LoadoutLocation, home string, retiring map[retiringPolicyKey]bool, ownedDirs []string) ([]LoadoutRetainedSkillPolicy, []loadoutInput, *LoadoutDiagnostic) {
+	inputs := make(loadoutInputs)
+	root, err := inputs.directory(location.root)
+	if err != nil {
+		return nil, nil, asLoadoutDiagnostic(err, location.root)
+	}
+	sortedRetiring := slices.SortedFunc(maps.Keys(retiring), func(a, b retiringPolicyKey) int {
+		if order := cmp.Compare(a.manifest, b.manifest); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.skill, b.skill)
+	})
+	policyManifests := make(map[string]bool)
+	policyNames := make(map[string]bool)
+	for _, item := range sortedRetiring {
+		policyManifests[item.manifest] = true
+		policyNames[filepath.Base(item.manifest)] = true
+	}
+	sortedManifests := slices.Sorted(maps.Keys(policyManifests))
+	var ignore []string
+	for _, name := range nonProfileTOML {
+		if !policyNames[name] {
+			ignore = append(ignore, name)
+		}
+	}
+	names, err := inputs.readListing(root, ignore)
+	if err != nil {
+		return nil, nil, asLoadoutDiagnostic(err, root)
+	}
+	for _, manifestPath := range sortedManifests {
+		if !slices.Contains(names, filepath.Base(manifestPath)) {
+			return nil, nil, loadoutIssue("invalid-manifest", "Missing policy manifest "+manifestPath, manifestPath)
+		}
+	}
+	defaultFile := canonicalLoadoutSafe(filepath.Join(root, "loadout.toml"))
+	nonProfileFiles := make(map[string]bool)
+	for _, name := range ignore {
+		nonProfileFiles[canonicalLoadoutSafe(filepath.Join(root, name))] = true
+	}
+	if dirEntries, err := os.ReadDir(root); err == nil {
+		var dirs []string
+		for _, entry := range dirEntries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, ".") && strings.EqualFold(filepath.Ext(name), ".toml") && entry.Type().IsDir() {
+				dirs = append(dirs, filepath.Join(root, name))
+			}
+		}
+		slices.Sort(dirs)
+		for _, dir := range dirs {
+			if _, _, err := inputs.read(dir, "invalid-profile", root); err != nil {
+				return nil, nil, asLoadoutDiagnostic(err, dir)
+			}
+		}
+	}
+	found := make(map[LoadoutRetainedSkillPolicy]bool)
+	for _, name := range names {
+		entry := filepath.Join(root, name)
+		code := "invalid-profile"
+		if name == "loadout.toml" {
+			code = "invalid-manifest"
+		}
+		table, err := inputs.table(entry, code, root)
+		if err != nil {
+			return nil, nil, asLoadoutDiagnostic(err, entry)
+		}
+		if table == nil {
+			return nil, nil, loadoutIssue("concurrent-change", "Profile disappeared during scan", entry)
+		}
+		physicalEntry := inputs[entry].resolved
+		if filepath.Dir(physicalEntry) != root {
+			return nil, nil, loadoutIssue("escaped-path", "Profile manifest must be a sibling of loadout.toml", entry)
+		}
+		isDefault := physicalEntry == defaultFile
+		if nonProfileFiles[physicalEntry] && !policyManifests[physicalEntry] {
+			continue
+		}
+		if !isDefault && table["extends"] == nil && !policyManifests[physicalEntry] {
+			continue
+		}
+		profileName := "default"
+		if !isDefault {
+			profileName = strings.TrimSuffix(name, filepath.Ext(name))
+		}
+		if !isDefault {
+			if expected, err := loadoutProfileFile(root, profileName); err == nil && canonicalLoadoutSafe(expected) != physicalEntry {
+				continue
+			}
+		}
+		routes, sources, chain, err := loadoutManifest(root, profileName, home, inputs)
+		if err != nil {
+			return nil, nil, asLoadoutDiagnostic(err, entry)
+		}
+		activeSkills := slices.ContainsFunc(routes.harnesses, func(h LoadoutHarness) bool {
+			return slices.Contains(h.slices, "skills")
+		})
+		if !activeSkills || len(chain) == 0 {
+			continue
+		}
+		var participating []LoadoutSource
+		for _, source := range sources {
+			if slices.Contains(source.uses, "skills") {
+				participating = append(participating, source)
+			}
+		}
+		profileManifest := chain[0]
+		for _, item := range sortedRetiring {
+			if !slices.Contains(chain, item.manifest) {
+				continue
+			}
+			declarations, ok := routes.policies[item.skill]
+			if !ok || !slices.Contains(declarations, item.manifest) {
+				continue
+			}
+			for _, source := range participating {
+				for _, relative := range []string{
+					filepath.Join("skills", item.skill, "SKILL.md"),
+					filepath.Join("skills", item.skill+".local", "SKILL.md"),
+				} {
+					candidate := filepath.Join(source.path, relative)
+					physicalCandidate, err := canonicalLoadoutPath(candidate)
+					if err != nil {
+						return nil, nil, loadoutIssue("invalid-source", err.Error(), candidate)
+					}
+					if slices.ContainsFunc(ownedDirs, func(owned string) bool {
+						return loadoutContains(owned, physicalCandidate)
+					}) {
+						continue
+					}
+					seen, data, err := inputs.read(candidate, "invalid-source", "")
+					if err != nil {
+						return nil, nil, asLoadoutDiagnostic(err, candidate)
+					}
+					if seen.info == nil {
+						continue
+					}
+					if data == nil {
+						return nil, nil, loadoutIssue("invalid-source", "Expected a source file at "+candidate, candidate)
+					}
+					found[LoadoutRetainedSkillPolicy{
+						Skill:           item.skill,
+						Manifest:        item.manifest,
+						Profile:         profileName,
+						ProfileManifest: profileManifest,
+						SourceName:      source.name,
+						SkillPath:       seen.resolved,
+					}] = true
+				}
+			}
+		}
+	}
+	conditions := inputs.conditions()
+	if diagnostic := requireLoadoutInputs(conditions); diagnostic != nil {
+		return nil, nil, diagnostic
+	}
+	preconditions := make([]loadoutInput, 0, len(conditions))
+	for _, condition := range conditions {
+		if !slices.ContainsFunc(ownedDirs, func(owned string) bool {
+			return loadoutContains(owned, condition.resolved)
+		}) {
+			preconditions = append(preconditions, condition)
+		}
+	}
+	ordered := slices.SortedFunc(maps.Keys(found), compareRetainedPolicies)
+	return ordered, preconditions, nil
+}
+
+func asLoadoutDiagnostic(err error, fallbackPath string) *LoadoutDiagnostic {
+	var diagnostic *LoadoutDiagnostic
+	if errors.As(err, &diagnostic) {
+		return diagnostic
+	}
+	return loadoutIssue("invalid-source", err.Error(), fallbackPath)
+}
+
+func removalGuardState(ctx context.Context, bundleID string, location LoadoutLocation, st store.Store, home string) (LoadoutRemovalInspection, []loadoutInput, *TargetError, error) {
+	if err := requireContext(ctx); err != nil {
+		return LoadoutRemovalInspection{}, nil, nil, err
+	}
+	if err := validateBundleID(bundleID); err != nil {
+		return LoadoutRemovalInspection{}, nil, nil, err
+	}
+	if !loadoutAbsolute(home) {
+		return LoadoutRemovalInspection{}, nil, nil, newValueError("Loadout home must be an absolute UTF-8 path without NUL")
+	}
+	target, err := location.Installation(st)
+	if err != nil {
+		return LoadoutRemovalInspection{}, nil, nil, err
+	}
+	retiring, ownedDirs, diagErr, storeErr := collectRetiringPolicies(ctx, bundleID, location, target)
+	if diagErr != nil {
+		return LoadoutRemovalInspection{Location: location, Diagnostic: diagErr}, nil, nil, nil
+	}
+	if storeErr != nil {
+		path := storeErr.Path
+		if path == "" {
+			path = location.root
+		}
+		return LoadoutRemovalInspection{
+			Location:   location,
+			Diagnostic: loadoutIssue("invalid-state", storeErr.Message, path),
+		}, nil, storeErr, nil
+	}
+	if len(retiring) == 0 {
+		return LoadoutRemovalInspection{Location: location}, nil, nil, nil
+	}
+	retained, preconditions, diagnostic := scanRetainedPolicies(location, home, retiring, ownedDirs)
+	if diagnostic != nil {
+		return LoadoutRemovalInspection{Location: location, Diagnostic: diagnostic}, nil, nil, nil
+	}
+	return LoadoutRemovalInspection{Location: location, RetainedPolicies: retained}, preconditions, nil, nil
+}
+
+// InspectLoadoutRemoval reports owned skill policies still needed by surviving copies across the root's profiles.
+func InspectLoadoutRemoval(ctx context.Context, bundleID string, location LoadoutLocation, st store.Store, home string) (LoadoutRemovalInspection, error) {
+	inspection, _, _, err := removalGuardState(ctx, bundleID, location, st, home)
+	return inspection, err
+}
+
+func blockedRemovalPreview(bundleID string, location LoadoutLocation, target *InstallationTarget, replaceModified bool, issue *TargetError, diagnostic *LoadoutDiagnostic) *LoadoutPreview {
+	lifecycle := &LifecyclePreview{
+		bundleID:        bundleID,
+		rendered:        EmptyRenderedBundle(),
+		target:          target,
+		acquisition:     AcquireConflict,
+		replaceModified: replaceModified,
+		err:             issue,
+		loadoutSource:   true,
+	}
+	return &LoadoutPreview{location: location, lifecycle: lifecycle, diagnostic: diagnostic}
+}
+
+// PreviewLoadoutGuardedRemoval plans removal while blocking retirement of skill policies still used in any relevant profile source.
+func PreviewLoadoutGuardedRemoval(ctx context.Context, bundleID string, location LoadoutLocation, st store.Store, home string, replaceModified bool) (*LoadoutPreview, error) {
+	if err := requireContext(ctx); err != nil {
+		return nil, err
+	}
+	if err := validateBundleID(bundleID); err != nil {
+		return nil, err
+	}
+	if !loadoutAbsolute(home) {
+		return nil, newValueError("Loadout home must be an absolute UTF-8 path without NUL")
+	}
+	target, err := location.Installation(st)
+	if err != nil {
+		return nil, err
+	}
+	request, err := removalRequest(bundleID, target, replaceModified)
+	if err != nil {
+		return nil, err
+	}
+	request.loadoutSource = true
+	request.rendered, err = NewRenderedBundle(nil, nil, []Notice{loadoutNotice(bundleID)}, nil)
+	if err != nil {
+		return nil, err
+	}
+	planned, err := publicPreview(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if hasLifecycleBlock(planned) {
+		result := &LoadoutPreview{location: location, lifecycle: planned}
+		result.setLifecycleDiagnostic()
+		return result, nil
+	}
+	inspection, preconditions, storeErr, err := removalGuardState(ctx, bundleID, location, st, home)
+	if err != nil {
+		return nil, err
+	}
+	if storeErr != nil {
+		path := storeErr.Path
+		if path == "" {
+			path = location.root
+		}
+		return blockedRemovalPreview(bundleID, location, target, replaceModified, storeErr, loadoutIssue("invalid-state", storeErr.Message, path)), nil
+	}
+	if len(inspection.RetainedPolicies) > 0 {
+		first := inspection.RetainedPolicies[0]
+		message := fmt.Sprintf("Skill policy for '%s' is still used by source '%s' in profile '%s'", first.Skill, first.SourceName, first.Profile)
+		diagnostic := loadoutIssue("skill-policy-retained", message, first.SkillPath)
+		issue := &TargetError{Code: CodeConflict, Message: message, Path: first.SkillPath}
+		return blockedRemovalPreview(bundleID, location, target, replaceModified, issue, diagnostic), nil
+	}
+	if inspection.Diagnostic != nil {
+		code := CodeUnsupported
+		if inspection.Diagnostic.Code == "concurrent-change" {
+			code = CodeConcurrentChange
+		}
+		issue := &TargetError{Code: code, Message: inspection.Diagnostic.Message, Path: inspection.Diagnostic.Path}
+		return blockedRemovalPreview(bundleID, location, target, replaceModified, issue, inspection.Diagnostic), nil
+	}
+	planned.readPreconditions = preconditions
+	result := &LoadoutPreview{location: location, lifecycle: planned}
+	result.setLifecycleDiagnostic()
+	return result, nil
 }
 
 // ApplyLoadout applies a source preview while enforcing its routing and ownership preconditions.

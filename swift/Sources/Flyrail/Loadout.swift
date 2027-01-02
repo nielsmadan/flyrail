@@ -206,6 +206,51 @@ public struct LoadoutResult: Sendable, Hashable {
     }
 }
 
+public struct LoadoutRetainedSkillPolicy: Sendable, Hashable, Comparable {
+    public let skill: String
+    public let manifest: ResourcePath
+    public let profile: String
+    public let profileManifest: ResourcePath
+    public let sourceName: String
+    public let skillPath: ResourcePath
+
+    public static func == (left: Self, right: Self) -> Bool {
+        left.manifest == right.manifest && left.profileManifest == right.profileManifest &&
+            left.skillPath == right.skillPath && exactTextEqual(left.skill, right.skill) &&
+            exactTextEqual(left.profile, right.profile) && exactTextEqual(left.sourceName, right.sourceName)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hashExactText(skill, into: &hasher)
+        hasher.combine(manifest)
+        hashExactText(profile, into: &hasher)
+        hasher.combine(profileManifest)
+        hashExactText(sourceName, into: &hasher)
+        hasher.combine(skillPath)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        let pairs: [(String, String)] = [
+            (lhs.manifest.displayString, rhs.manifest.displayString),
+            (lhs.skill, rhs.skill),
+            (lhs.profile, rhs.profile),
+            (lhs.profileManifest.displayString, rhs.profileManifest.displayString),
+            (lhs.sourceName, rhs.sourceName),
+            (lhs.skillPath.displayString, rhs.skillPath.displayString),
+        ]
+        for (left, right) in pairs where !exactTextEqual(left, right) {
+            return utf8Less(left, right)
+        }
+        return false
+    }
+}
+
+public struct LoadoutRemovalInspection: Sendable, Hashable {
+    public let location: LoadoutLocation
+    public let retainedPolicies: [LoadoutRetainedSkillPolicy]
+    public let diagnostic: LoadoutDiagnostic?
+}
+
 public func discoverLoadout(
     home: ResourcePath, configHome: ResourcePath? = nil, environment: [String: String] = [:],
 ) throws -> LoadoutDiscovery {
@@ -330,6 +375,377 @@ public func previewLoadoutRemoval(
     )
     return LoadoutPreview(location: location, lifecycle: planned, impact: [],
                           diagnostic: loadoutPlanDiagnostic(planned.error))
+}
+
+private let nonProfileTOML: [String] = ["mcp.toml", "permissions.toml", "mcp-permissions.toml"]
+
+private struct RetiringPolicyKey: Hashable, Comparable {
+    let manifest: ResourcePath
+    let skill: String
+
+    static func == (left: Self, right: Self) -> Bool {
+        left.manifest == right.manifest && exactTextEqual(left.skill, right.skill)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(manifest)
+        hashExactText(skill, into: &hasher)
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        if lhs.manifest != rhs.manifest {
+            return utf8Less(lhs.manifest.displayString, rhs.manifest.displayString)
+        }
+        return utf8Less(lhs.skill, rhs.skill)
+    }
+}
+
+private func isBlockingLifecycleCode(_ code: ErrorCode) -> Bool {
+    code == .recoveryNeeded || code == .invalidState || code == .ioError || code == .busy
+}
+
+private func hasLifecycleBlock(_ lifecycle: LifecyclePreview) -> Bool {
+    if let code = lifecycle.error?.code, isBlockingLifecycleCode(code) {
+        return true
+    }
+    return lifecycle.resources.contains { item in
+        !item.recoveryPaths.isEmpty || (item.error.map { isBlockingLifecycleCode($0.code) } ?? false)
+    }
+}
+
+private enum PolicyCollectionResult {
+    case policies(Set<RetiringPolicyKey>, Set<ResourcePath>)
+    case diagnostic(LoadoutDiagnostic)
+    case storeFailure(TargetError)
+}
+
+private func canonicalSafe(_ path: ResourcePath) -> ResourcePath {
+    (try? NativeTransactionDirectory.physicalLocation(path)) ?? path
+}
+
+private func collectRetiringPolicies(
+    bundleID: String, location: LoadoutLocation, target: InstallationTarget,
+) -> PolicyCollectionResult {
+    let canonicalRoot = canonicalSafe(location.root)
+    var retiring: Set<RetiringPolicyKey> = []
+    var ownedDirs: Set<ResourcePath> = []
+    var diagnostic: LoadoutDiagnostic?
+    var failure: TargetError?
+    LoadoutActivation.withObservationLocks(bundleID: bundleID, target: target, timeout: .zero) { record, refs in
+        guard let record else { return }
+        for resource in refs {
+            let receipt: Receipt?
+            do {
+                receipt = try StateRecords.read(
+                    target.store, key: StateKey.resource(resource.destination, .receipt), as: Receipt.self,
+                    tag: "Receipt",
+                )
+            } catch {
+                failure = NativeTransactionExecution.detail(error)
+                return
+            }
+            guard let receipt else { continue }
+            guard receipt.resource == resource else {
+                failure = TargetError(
+                    code: .invalidState,
+                    message: "Receipt does not match recorded resource authority",
+                    path: resource.destination,
+                )
+                return
+            }
+            let owned = receipt.claims.filter { LoadoutRetention.matchesSource($0, resource: resource, record: record) }
+            guard !owned.isEmpty else { continue }
+            switch resource.kind {
+            case .document:
+                let canonicalParent = parentPath(resource.destination).map(canonicalSafe)
+                guard canonicalParent == canonicalRoot,
+                      resource.destination.displayString.lowercased().hasSuffix(".toml")
+                else { continue }
+                let canonicalDest = canonicalSafe(resource.destination)
+                guard parentPath(canonicalDest) == canonicalRoot else {
+                    diagnostic = LoadoutDiagnostic(
+                        "escaped-path",
+                        "Policy manifest escapes global Loadout root",
+                        resource.destination,
+                    )
+                    return
+                }
+                for item in owned {
+                    if case let .structured(selector) = item.claim.selector,
+                       item.claim.kind == .structured,
+                       selector.parts.count == 2,
+                       case let .key(first) = selector.parts[0],
+                       case let .key(second) = selector.parts[1],
+                       first.name == "skills"
+                    {
+                        retiring.insert(RetiringPolicyKey(manifest: canonicalDest, skill: second.name))
+                    }
+                }
+            case .skillContainer:
+                for item in owned {
+                    if case let .subtree(name) = item.claim.selector, item.claim.kind == .subtree,
+                       let subdir = try? appendPath(resource.destination, name)
+                    {
+                        ownedDirs.insert(canonicalSafe(subdir))
+                    }
+                }
+            case .tree:
+                ownedDirs.insert(canonicalSafe(resource.destination))
+            }
+        }
+    } onFailure: { _, error in
+        failure = error
+    }
+    if let diagnostic {
+        return .diagnostic(diagnostic)
+    }
+    if let failure {
+        return .storeFailure(failure)
+    }
+    return .policies(retiring, ownedDirs)
+}
+
+private func scanSkillCandidate(
+    source: LoadoutSource, relative: String, ownedDirs: Set<ResourcePath>, inputs: inout LoadoutInputs,
+) throws -> ResourcePath? {
+    let candidate = try appendPath(source.path, relative)
+    let physicalCandidate: ResourcePath
+    do {
+        if try hasDanglingPrefix(candidate) {
+            throw LoadoutDiagnostic(
+                "invalid-source",
+                "Dangling Loadout input at \(candidate.displayString)",
+                candidate,
+            )
+        }
+        physicalCandidate = try NativeTransactionDirectory.physicalLocation(candidate)
+    } catch let diagnostic as LoadoutDiagnostic {
+        throw diagnostic
+    } catch {
+        throw LoadoutDiagnostic("invalid-source", "Cannot read \(candidate.displayString): \(error)", candidate)
+    }
+    if ownedDirs.contains(where: { loadoutContains($0, physicalCandidate) }) {
+        return nil
+    }
+    let (seen, data) = try inputs.read(candidate, code: "invalid-source")
+    guard data != nil else {
+        if seen.identity != nil {
+            throw LoadoutDiagnostic("invalid-source", "Expected a source file at \(candidate.displayString)", candidate)
+        }
+        return nil
+    }
+    return seen.physical
+}
+
+private func observeProfileSubdirectories(_ root: ResourcePath, inputs: inout LoadoutInputs) throws {
+    let children = try FileManager.default.contentsOfDirectory(atPath: root.displayString).sorted(by: utf8Less)
+    for childName in children where !childName.hasPrefix(".") && childName.lowercased().hasSuffix(".toml") {
+        let child = try appendPath(root, childName)
+        var meta = stat()
+        if (try? NativeFilesystem.withName(child.platformBytes) { lstat($0, &meta) }) == 0,
+           meta.st_mode & S_IFMT == S_IFDIR
+        {
+            _ = try inputs.read(child, code: "invalid-profile", within: root)
+        }
+    }
+}
+
+private func scanProfilePolicies(
+    profileName: String, root: ResourcePath, home: ResourcePath,
+    scope: (retiring: [RetiringPolicyKey], ownedDirs: Set<ResourcePath>), inputs: inout LoadoutInputs,
+) throws -> [LoadoutRetainedSkillPolicy] {
+    let manifest = try LoadoutManifest.read(root: root, profile: profileName, home: home, inputs: &inputs)
+    guard manifest.harnesses.contains(where: { $0.slices.contains("skills") }),
+          let profileManifest = manifest.chain.first
+    else { return [] }
+    let participating = manifest.sources.filter { $0.uses.contains("skills") }
+    var matches: [LoadoutRetainedSkillPolicy] = []
+    for item in scope.retiring {
+        guard manifest.chain.contains(item.manifest),
+              let declarations = manifest.policies[item.skill],
+              declarations.contains(item.manifest)
+        else { continue }
+        for source in participating {
+            for relative in ["skills/\(item.skill)/SKILL.md", "skills/\(item.skill).local/SKILL.md"] {
+                if let skillPath = try scanSkillCandidate(
+                    source: source, relative: relative, ownedDirs: scope.ownedDirs, inputs: &inputs,
+                ) {
+                    matches.append(LoadoutRetainedSkillPolicy(
+                        skill: item.skill, manifest: item.manifest, profile: profileName,
+                        profileManifest: profileManifest, sourceName: source.name, skillPath: skillPath,
+                    ))
+                }
+            }
+        }
+    }
+    return matches
+}
+
+private func scanRetainedPolicies(
+    location: LoadoutLocation, home: ResourcePath,
+    retiring: Set<RetiringPolicyKey>, ownedDirs: Set<ResourcePath>,
+) throws -> ([LoadoutRetainedSkillPolicy], [LoadoutRead]) {
+    var inputs = LoadoutInputs()
+    let root = try inputs.directory(location.root)
+    let policyManifests = Set(retiring.map(\.manifest))
+    let sortedManifests = policyManifests.sorted { utf8Less($0.displayString, $1.displayString) }
+    let policyNames = Set(policyManifests.map { $0.filePath.lastComponent?.string ?? "" })
+    let ignore = Set(nonProfileTOML.filter { !policyNames.contains($0) })
+    let names = try inputs.listing(root, ignore: ignore)
+    for manifestPath in sortedManifests {
+        let filename = manifestPath.filePath.lastComponent?.string ?? ""
+        if !names.contains(filename) {
+            throw LoadoutDiagnostic(
+                "invalid-manifest",
+                "Missing policy manifest \(manifestPath.displayString)",
+                manifestPath,
+            )
+        }
+    }
+    let defaultFile = try canonicalSafe(appendPath(root, "loadout.toml"))
+    let nonProfileFiles = try Set(ignore.map { try canonicalSafe(appendPath(root, $0)) })
+    try observeProfileSubdirectories(root, inputs: &inputs)
+    let sortedRetiring = retiring.sorted()
+    var found: Set<LoadoutRetainedSkillPolicy> = []
+    for name in names {
+        let entry = try appendPath(root, name)
+        let code = name == "loadout.toml" ? "invalid-manifest" : "invalid-profile"
+        guard let table = try inputs.table(entry, code: code, within: root) else {
+            throw LoadoutDiagnostic("concurrent-change", "Profile disappeared during scan", entry)
+        }
+        let physicalEntry = try inputs.physical(entry)
+        guard parentPath(physicalEntry) == root else {
+            throw LoadoutDiagnostic(
+                "escaped-path",
+                "Profile manifest must be a sibling of loadout.toml",
+                entry,
+            )
+        }
+        let physicalIsDefault = physicalEntry == defaultFile
+        if nonProfileFiles.contains(physicalEntry), !policyManifests.contains(physicalEntry) {
+            continue
+        }
+        if !physicalIsDefault, table["extends"] == nil, !policyManifests.contains(physicalEntry) {
+            continue
+        }
+        let profileName = physicalIsDefault ? "default" : String(name.dropLast(5))
+        if !physicalIsDefault, (try? loadoutProfileFile(root, profileName)).map(canonicalSafe) != physicalEntry {
+            continue
+        }
+        let matches = try scanProfilePolicies(
+            profileName: profileName, root: root, home: home,
+            scope: (retiring: sortedRetiring, ownedDirs: ownedDirs), inputs: &inputs,
+        )
+        found.formUnion(matches)
+    }
+    let conditions = inputs.conditions
+    for condition in conditions {
+        try condition.require()
+    }
+    let preconditions = conditions.filter { condition in
+        !ownedDirs.contains(where: { loadoutContains($0, condition.physical) })
+    }
+    return (found.sorted(), preconditions)
+}
+
+private func removalGuardState(
+    bundleID: String, location: LoadoutLocation, store: any StateStore, home: ResourcePath,
+) throws -> (LoadoutRemovalInspection, [LoadoutRead], TargetError?) {
+    try validateIdentifier(bundleID, label: "bundle id")
+    let canonicalHome = try loadoutAbsolute(home)
+    let target = try location.installation(store: store)
+    let (retiring, ownedDirs): (Set<RetiringPolicyKey>, Set<ResourcePath>)
+    switch collectRetiringPolicies(bundleID: bundleID, location: location, target: target) {
+    case let .policies(foundRetiring, foundOwned):
+        (retiring, ownedDirs) = (foundRetiring, foundOwned)
+    case let .diagnostic(diagnostic):
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: diagnostic), [], nil)
+    case let .storeFailure(error):
+        let diagnostic = LoadoutDiagnostic("invalid-state", error.message, error.path ?? location.root)
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: diagnostic), [], error)
+    }
+    guard !retiring.isEmpty else {
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: nil), [], nil)
+    }
+    do {
+        let (retained, preconditions) = try scanRetainedPolicies(
+            location: location, home: canonicalHome, retiring: retiring, ownedDirs: ownedDirs,
+        )
+        return (
+            LoadoutRemovalInspection(location: location, retainedPolicies: retained, diagnostic: nil),
+            preconditions,
+            nil,
+        )
+    } catch let diagnostic as LoadoutDiagnostic {
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: diagnostic), [], nil)
+    } catch let error as TargetError {
+        let code = error.code == .concurrentChange ? "concurrent-change" : "invalid-source"
+        let diagnostic = LoadoutDiagnostic(code, error.message, error.path ?? location.root)
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: diagnostic), [], nil)
+    } catch {
+        let diagnostic = LoadoutDiagnostic("invalid-source", String(describing: error), location.root)
+        return (LoadoutRemovalInspection(location: location, retainedPolicies: [], diagnostic: diagnostic), [], nil)
+    }
+}
+
+public func inspectLoadoutRemoval(
+    bundleID: String, location: LoadoutLocation, store: any StateStore, home: ResourcePath,
+) throws -> LoadoutRemovalInspection {
+    try removalGuardState(bundleID: bundleID, location: location, store: store, home: home).0
+}
+
+private func blockedRemovalPreview(
+    _ location: LoadoutLocation, bundleID: String, target: InstallationTarget,
+    replaceModified: Bool, failure: (TargetError, LoadoutDiagnostic),
+) throws -> LoadoutPreview {
+    let lifecycle = try LifecyclePreview(
+        bundleID: bundleID, bundle: nil, rendered: .empty, target: target, acquisition: .conflict,
+        replaceModified: replaceModified, index: nil, generation: nil, resources: [], error: failure.0,
+        loadoutPolicy: .source([]),
+    )
+    return LoadoutPreview(location: location, lifecycle: lifecycle, impact: [], diagnostic: failure.1)
+}
+
+public func previewLoadoutGuardedRemoval(
+    bundleID: String, location: LoadoutLocation, store: any StateStore, home: ResourcePath,
+    replaceModified: Bool = false,
+) throws -> LoadoutPreview {
+    try validateIdentifier(bundleID, label: "bundle id")
+    _ = try loadoutAbsolute(home)
+    let target = try location.installation(store: store)
+    let rendered = try RenderedBundle(artifacts: [], notices: [loadoutSyncNotice(bundleID)])
+    let planned = try lifecyclePreview(
+        bundleID: bundleID, bundle: nil, rendered: rendered, target: target,
+        acquisition: .conflict, replaceModified: replaceModified, loadout: true,
+    )
+    if hasLifecycleBlock(planned) {
+        return LoadoutPreview(location: location, lifecycle: planned, impact: [],
+                              diagnostic: loadoutPlanDiagnostic(planned.error))
+    }
+    let (inspection, preconditions, storeError) = try removalGuardState(
+        bundleID: bundleID, location: location, store: store, home: home,
+    )
+    if let storeError {
+        let diagnostic = LoadoutDiagnostic("invalid-state", storeError.message, storeError.path ?? location.root)
+        return try blockedRemovalPreview(location, bundleID: bundleID, target: target,
+                                         replaceModified: replaceModified, failure: (storeError, diagnostic))
+    }
+    if let first = inspection.retainedPolicies.first {
+        let message = "Skill policy for '\(first.skill)' is still used by source '\(first.sourceName)' in profile '\(first.profile)'"
+        let diagnostic = LoadoutDiagnostic("skill-policy-retained", message, first.skillPath)
+        let error = TargetError(code: .conflict, message: message, path: first.skillPath)
+        return try blockedRemovalPreview(location, bundleID: bundleID, target: target,
+                                         replaceModified: replaceModified, failure: (error, diagnostic))
+    }
+    if let diagnostic = inspection.diagnostic {
+        let code: ErrorCode = diagnostic.code == "concurrent-change" ? .concurrentChange : .unsupported
+        let error = TargetError(code: code, message: diagnostic.message, path: diagnostic.path)
+        return try blockedRemovalPreview(location, bundleID: bundleID, target: target,
+                                         replaceModified: replaceModified, failure: (error, diagnostic))
+    }
+    let guarded = try planned.withLoadoutReads(preconditions)
+    return LoadoutPreview(location: location, lifecycle: guarded, impact: [],
+                          diagnostic: loadoutPlanDiagnostic(guarded.error))
 }
 
 public func applyLoadout(_ plan: LoadoutPreview, lockTimeout: Duration = .zero) -> LoadoutResult {

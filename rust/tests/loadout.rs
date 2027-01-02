@@ -4,7 +4,8 @@ use flyrail::{
     Agent, Artifact, Bundle, BundleEntry, BundleIdentity, Command, DirectoryStore, EnvRef,
     ErrorCode, HttpTransport, InstructionArtifact, LoadoutDiscovery, LoadoutOptions, LoadoutSource,
     McpArtifact, McpTransport, OperationStatus, Platform, SkillArtifact, TreeContent,
-    apply_loadout, discover_loadout, inspect_loadout, preview_loadout, preview_loadout_removal,
+    apply_loadout, discover_loadout, inspect_loadout, inspect_loadout_removal, preview_loadout,
+    preview_loadout_guarded_removal, preview_loadout_removal,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -308,6 +309,497 @@ fn skill_lifecycles_use_shared_vectors() {
             .expect("manifest");
         apply(&removal, original);
     }
+}
+
+#[allow(clippy::literal_string_with_formatting_args)]
+fn apply_guard_mutations(root: &Path, mutations: &Value) {
+    if let Some(deletes) = mutations.get("delete").and_then(Value::as_array) {
+        for item in deletes {
+            let target = root.join(item.as_str().expect("delete path"));
+            if let Ok(meta) = fs::symlink_metadata(&target) {
+                if !meta.file_type().is_symlink() && meta.is_dir() {
+                    fs::remove_dir_all(&target).expect("remove dir");
+                } else {
+                    fs::remove_file(&target).expect("remove file");
+                }
+            }
+        }
+    }
+    if let Some(moves) = mutations.get("move").and_then(Value::as_array) {
+        for item in moves {
+            let from = root.join(item["from"].as_str().expect("from"));
+            let to = root.join(item["to"].as_str().expect("to"));
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent).expect("create move parent");
+            }
+            fs::rename(from, to).expect("move path");
+        }
+    }
+    if let Some(writes) = mutations.get("write").and_then(Value::as_object) {
+        for (path, text) in writes {
+            let target = root.join(path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).expect("create write parent");
+            }
+            let rendered = text
+                .as_str()
+                .expect("write text")
+                .replace("{root}", &root.to_string_lossy());
+            fs::write(target, rendered).expect("write file");
+        }
+    }
+    if let Some(links) = mutations.get("symlink").and_then(Value::as_object) {
+        for (path, target) in links {
+            let link = root.join(path);
+            if let Some(parent) = link.parent() {
+                fs::create_dir_all(parent).expect("create link parent");
+            }
+            symlink(root.join(target.as_str().expect("symlink target")), link)
+                .expect("create symlink");
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn skill_removal_guards_use_shared_vectors() {
+    let Some(vectors) = shared_vectors() else {
+        return;
+    };
+    let document = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("document");
+    let tree = TreeContent::new([document]).expect("tree");
+    let skill = SkillArtifact::new("skill", "review", tree).expect("skill");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Skill(skill)],
+        [],
+        [],
+    )
+    .expect("bundle");
+    for example in vectors
+        .get("skill_removal_guards")
+        .and_then(Value::as_array)
+        .expect("skill removal guard vectors")
+    {
+        let root = Root::new("skill-removal-guard");
+        for (path, contents) in example["files"].as_object().expect("fixture files") {
+            root.write(path, contents.as_str().expect("file contents"));
+        }
+        let home = root.0.join("home");
+        let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+        let LoadoutDiscovery::Available(setup) =
+            discover_loadout(&home, None, &BTreeMap::new()).expect("context")
+        else {
+            unreachable!("fixture setup")
+        };
+        let agents = strings(example, "harnesses")
+            .iter()
+            .map(|value| Agent::from_str(value).expect("agent"))
+            .collect::<Vec<_>>();
+        let source_name = example["source"].as_str().expect("source");
+        let selected = setup
+            .select(source_name, &agents, false)
+            .expect("destination");
+        let first = preview_loadout(
+            &bundle,
+            &selected,
+            store.clone(),
+            LoadoutOptions::new(Platform::Linux),
+        )
+        .expect("preview");
+        assert_eq!(
+            apply_loadout(&first, Duration::ZERO).lifecycle().status(),
+            OperationStatus::Applied,
+            "{example}"
+        );
+        if let Some(mutations) = example.get("after_install") {
+            apply_guard_mutations(&root.0, mutations);
+        }
+        let inspection =
+            inspect_loadout_removal(bundle.id(), first.location(), store.clone(), &home)
+                .expect("inspection");
+        let expected_retained: Vec<_> = example["retained"]
+            .as_array()
+            .expect("retained")
+            .iter()
+            .map(|item| {
+                (
+                    item["skill"].as_str().expect("skill").to_owned(),
+                    root.0
+                        .join(item["manifest"].as_str().expect("manifest"))
+                        .canonicalize()
+                        .expect("canonical manifest"),
+                    item["profile"].as_str().expect("profile").to_owned(),
+                    root.0
+                        .join(item["profile_manifest"].as_str().expect("profile_manifest"))
+                        .canonicalize()
+                        .expect("canonical profile manifest"),
+                    item["source_name"]
+                        .as_str()
+                        .expect("source_name")
+                        .to_owned(),
+                    root.0
+                        .join(item["skill_path"].as_str().expect("skill_path"))
+                        .canonicalize()
+                        .expect("canonical skill path"),
+                )
+            })
+            .collect();
+        let actual_retained: Vec<_> = inspection
+            .retained_policies()
+            .iter()
+            .map(|item| {
+                (
+                    item.skill().to_owned(),
+                    item.manifest().to_path_buf(),
+                    item.profile().to_owned(),
+                    item.profile_manifest().to_path_buf(),
+                    item.source_name().to_owned(),
+                    item.skill_path().to_path_buf(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_retained, expected_retained, "{example}");
+        let expected_code = example["code"].as_str();
+        if expected_code == Some("skill-policy-retained") {
+            assert_eq!(inspection.diagnostic(), None, "{example}");
+        } else {
+            assert_eq!(
+                inspection
+                    .diagnostic()
+                    .map(flyrail::LoadoutDiagnostic::code),
+                expected_code,
+                "{example}"
+            );
+        }
+        let replace_modified = example["replace_modified"].as_bool().expect("replace");
+        let plan = preview_loadout_guarded_removal(
+            bundle.id(),
+            first.location(),
+            store,
+            &home,
+            replace_modified,
+        )
+        .expect("guarded preview");
+        assert_eq!(
+            plan.diagnostic().map(flyrail::LoadoutDiagnostic::code),
+            expected_code,
+            "{example}"
+        );
+        let policy_kept = example["policy_kept"].as_bool().expect("policy_kept");
+        let policy_file = root.0.join(
+            example
+                .get("policy_manifest")
+                .and_then(Value::as_str)
+                .unwrap_or("setup/loadout.toml"),
+        );
+        if let Some(code) = expected_code {
+            assert!(!plan.applicable(), "{example}");
+            let diag = plan.diagnostic().expect("diagnostic");
+            let err = plan.lifecycle().error().expect("lifecycle error");
+            if code == "skill-policy-retained" {
+                let first_retained = expected_retained.first().expect("first retained policy");
+                assert_eq!(
+                    diag.message(),
+                    format!(
+                        "Skill policy for '{}' is still used by source '{}' in profile '{}'",
+                        first_retained.0, first_retained.4, first_retained.2
+                    ),
+                    "{example}"
+                );
+                assert_eq!(diag.path(), first_retained.5.as_path(), "{example}");
+                assert_eq!(err.code(), flyrail::ErrorCode::Conflict, "{example}");
+            } else {
+                let want_err = if code == "concurrent-change" {
+                    flyrail::ErrorCode::ConcurrentChange
+                } else {
+                    flyrail::ErrorCode::Unsupported
+                };
+                assert_eq!(err.code(), want_err, "{example}");
+            }
+            assert_eq!(
+                apply_loadout(&plan, Duration::ZERO).lifecycle().status(),
+                OperationStatus::Failed,
+                "{example}"
+            );
+        } else {
+            assert!(plan.applicable(), "{example}");
+            assert_eq!(
+                apply_loadout(&plan, Duration::ZERO).lifecycle().status(),
+                OperationStatus::Applied,
+                "{example}"
+            );
+            assert!(
+                !first
+                    .location()
+                    .source_path()
+                    .join("skills/review/SKILL.md")
+                    .exists(),
+                "{example}"
+            );
+        }
+        let manifest_text = fs::read_to_string(&policy_file).expect("manifest");
+        assert_eq!(
+            manifest_text.contains("skills.review"),
+            policy_kept,
+            "{example}: {manifest_text}"
+        );
+    }
+}
+
+#[test]
+fn guarded_removal_detects_concurrent_profile_and_skill_changes() {
+    let root = Root::new("guarded-concurrent");
+    let home = root.0.join("home");
+    let source = root.0.join("setup");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", source.display()),
+    );
+    root.write(
+        "setup/loadout.toml",
+        "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n",
+    );
+    fs::create_dir_all(root.0.join("shared")).expect("shared dir");
+    let document = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("document");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Skill(
+            SkillArtifact::new(
+                "skill",
+                "review",
+                TreeContent::new([document]).expect("tree"),
+            )
+            .expect("skill"),
+        )],
+        [],
+        [],
+    )
+    .expect("bundle");
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&home, None, &BTreeMap::new()).expect("setup")
+    else {
+        unreachable!("setup")
+    };
+    let selected = setup
+        .select("local", &[Agent::Claude], false)
+        .expect("select");
+    let first = preview_loadout(
+        &bundle,
+        &selected,
+        store.clone(),
+        LoadoutOptions::new(Platform::Linux),
+    )
+    .expect("preview");
+    assert_eq!(
+        apply_loadout(&first, Duration::ZERO).lifecycle().status(),
+        OperationStatus::Applied
+    );
+
+    let plan_profile =
+        preview_loadout_guarded_removal("toolbox", first.location(), store.clone(), &home, false)
+            .expect("profile plan");
+    assert!(plan_profile.applicable());
+    root.write("work-ext/skills/review/SKILL.md", "# review\n");
+    root.write(
+        "setup/work.toml",
+        "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n",
+    );
+    let result_profile = apply_loadout(&plan_profile, Duration::ZERO);
+    assert_eq!(result_profile.lifecycle().status(), OperationStatus::Failed);
+    assert_eq!(
+        result_profile
+            .lifecycle()
+            .error()
+            .map(flyrail::TargetError::code),
+        Some(flyrail::ErrorCode::ConcurrentChange)
+    );
+    assert!(
+        fs::read_to_string(source.join("loadout.toml"))
+            .expect("manifest")
+            .contains("skills.review")
+    );
+
+    fs::remove_file(source.join("work.toml")).expect("remove work profile");
+    let plan_skill =
+        preview_loadout_guarded_removal("toolbox", first.location(), store, &home, false)
+            .expect("skill plan");
+    assert!(plan_skill.applicable());
+    root.write("shared/skills/review/SKILL.md", "# review\n");
+    let result_skill = apply_loadout(&plan_skill, Duration::ZERO);
+    assert_eq!(result_skill.lifecycle().status(), OperationStatus::Failed);
+    assert_eq!(
+        result_skill
+            .lifecycle()
+            .error()
+            .map(flyrail::TargetError::code),
+        Some(flyrail::ErrorCode::ConcurrentChange)
+    );
+    assert!(
+        fs::read_to_string(source.join("loadout.toml"))
+            .expect("manifest")
+            .contains("skills.review")
+    );
+}
+
+#[test]
+fn guarded_removal_with_owned_mcp_toml_succeeds() {
+    let root = Root::new("guarded-owned-mcp");
+    let home = root.0.join("home");
+    let source = root.0.join("setup");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", source.display()),
+    );
+    root.write(
+        "setup/loadout.toml",
+        "[[source]]\nname = 'local'\npath = '.'\n[claude]\n",
+    );
+    let doc = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("document");
+    let command = Command::new(["review-server"], None::<(&str, EnvRef)>, None).expect("command");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("combo", "1").expect("bundle id"),
+        [
+            Artifact::Skill(
+                SkillArtifact::new("skill", "review", TreeContent::new([doc]).expect("tree"))
+                    .expect("skill"),
+            ),
+            Artifact::Mcp(
+                McpArtifact::new("server", "review-server", McpTransport::Command(command))
+                    .expect("mcp"),
+            ),
+        ],
+        [],
+        [],
+    )
+    .expect("bundle");
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&home, None, &BTreeMap::new()).expect("setup")
+    else {
+        unreachable!("setup")
+    };
+    let selected = setup
+        .select("local", &[Agent::Claude], false)
+        .expect("select");
+    let first = preview_loadout(
+        &bundle,
+        &selected,
+        store.clone(),
+        LoadoutOptions::new(Platform::Linux),
+    )
+    .expect("preview");
+    assert_eq!(
+        apply_loadout(&first, Duration::ZERO).lifecycle().status(),
+        OperationStatus::Applied
+    );
+    assert!(source.join("mcp.toml").exists());
+    let plan = preview_loadout_guarded_removal("combo", first.location(), store, &home, false)
+        .expect("guarded removal");
+    assert!(plan.applicable(), "{:?}", plan.diagnostic());
+    assert_eq!(
+        apply_loadout(&plan, Duration::ZERO).lifecycle().status(),
+        OperationStatus::Applied
+    );
+    assert!(!source.join("mcp.toml").exists());
+    assert!(
+        !fs::read_to_string(source.join("loadout.toml"))
+            .expect("manifest")
+            .contains("skills.review")
+    );
+}
+
+#[test]
+fn guarded_removal_rejects_dir_policy_manifest_and_dir_to_file_swap() {
+    let root = Root::new("guarded-dir-toml");
+    let home = root.0.join("home");
+    let source = root.0.join("setup");
+    root.write(
+        "home/.config/loadout/config.toml",
+        &format!("source = '{}'\n", source.display()),
+    );
+    root.write(
+        "setup/loadout.toml",
+        "[[source]]\nname = 'local'\npath = '.'\n[claude]\n",
+    );
+    let doc = BundleEntry::file(
+        "SKILL.md",
+        b"---\nname: review\ndescription: Review\n---\n".to_vec(),
+    )
+    .expect("document");
+    let bundle = Bundle::from_artifacts(
+        BundleIdentity::new("toolbox", "1").expect("bundle id"),
+        [Artifact::Skill(
+            SkillArtifact::new("skill", "review", TreeContent::new([doc]).expect("tree"))
+                .expect("skill"),
+        )],
+        [],
+        [],
+    )
+    .expect("bundle");
+    let store = Arc::new(DirectoryStore::new(root.0.join("state")).expect("state store"));
+    let LoadoutDiscovery::Available(setup) =
+        discover_loadout(&home, None, &BTreeMap::new()).expect("setup")
+    else {
+        unreachable!("setup")
+    };
+    let selected = setup
+        .select("local", &[Agent::Claude], false)
+        .expect("select");
+    let first = preview_loadout(
+        &bundle,
+        &selected,
+        store.clone(),
+        LoadoutOptions::new(Platform::Linux),
+    )
+    .expect("preview");
+    assert_eq!(
+        apply_loadout(&first, Duration::ZERO).lifecycle().status(),
+        OperationStatus::Applied
+    );
+
+    let dir_profile = source.join("work.toml");
+    fs::create_dir(&dir_profile).expect("dir profile");
+    let plan =
+        preview_loadout_guarded_removal("toolbox", first.location(), store.clone(), &home, false)
+            .expect("plan");
+    assert!(plan.applicable());
+    fs::remove_dir(&dir_profile).expect("remove dir");
+    root.write("work-ext/skills/review/SKILL.md", "# review\n");
+    root.write(
+        "setup/work.toml",
+        "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n",
+    );
+    let swapped = apply_loadout(&plan, Duration::ZERO);
+    assert_eq!(swapped.lifecycle().status(), OperationStatus::Failed);
+    assert_eq!(
+        swapped.lifecycle().error().map(flyrail::TargetError::code),
+        Some(flyrail::ErrorCode::ConcurrentChange)
+    );
+
+    fs::remove_file(source.join("loadout.toml")).expect("rm loadout.toml");
+    fs::create_dir(source.join("loadout.toml")).expect("mkdir loadout.toml");
+    let inspection =
+        inspect_loadout_removal("toolbox", first.location(), store, &home).expect("inspection");
+    assert_eq!(
+        inspection
+            .diagnostic()
+            .map(flyrail::LoadoutDiagnostic::code),
+        Some("invalid-manifest")
+    );
 }
 
 fn desired(version: &str, instruction: &str) -> Bundle {

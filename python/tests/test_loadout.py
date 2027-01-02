@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -49,7 +50,9 @@ from flyrail import (
     apply_loadout,
     discover_loadout,
     inspect_loadout,
+    inspect_loadout_removal,
     preview_loadout,
+    preview_loadout_guarded_removal,
     preview_loadout_removal,
     recover_loadout,
 )
@@ -1274,3 +1277,317 @@ def test_loadout_retires_own_claims_after_two_interrupted_previews(
     assert apply_loadout(removal).lifecycle.status is OperationStatus.APPLIED
     assert not fragment.exists()
     assert (source / "loadout.toml").read_text() == SOURCE + "[claude]\ninstructions=[]\n"
+
+
+def _apply_guard_mutations(root: Path, mutations: dict[str, Any]) -> None:
+    for relative in mutations.get("delete", ()):
+        target = root / relative
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            target.unlink()
+    for move in mutations.get("move", ()):
+        destination = root / move["to"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(root / move["from"]), str(destination))
+    for relative, text in mutations.get("write", {}).items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text.replace("{root}", str(root)))
+    for relative, target_rel in mutations.get("symlink", {}).items():
+        link = root / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(root / target_rel)
+
+
+@pytest.mark.parametrize("case", VECTORS["skill_removal_guards"], ids=lambda item: item["name"])
+@pytest.mark.integration
+def test_shared_skill_removal_guards(case: dict[str, Any], tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    for name, text in case["files"].items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.replace("{root}", str(root)))
+    home = root / "home"
+    store = DirectoryStore(root / "state")
+    discovered = discover_loadout(home)
+    assert discovered.setup is not None
+    destination = discovered.setup.select(
+        case["source"], [Agent(name) for name in case["harnesses"]]
+    )
+    first = preview_loadout(review_skill(), destination, store, platform=Platform.LINUX)
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    _apply_guard_mutations(root, case.get("after_install", {}))
+    inspection = inspect_loadout_removal("toolbox", first.location, store, home=home)
+    expected_retained = [
+        (
+            item["skill"],
+            (root / item["manifest"]).resolve(),
+            item["profile"],
+            (root / item["profile_manifest"]).resolve(),
+            item["source_name"],
+            (root / item["skill_path"]).resolve(),
+        )
+        for item in case["retained"]
+    ]
+    actual_retained = [
+        (
+            item.skill,
+            item.manifest,
+            item.profile,
+            item.profile_manifest,
+            item.source_name,
+            item.skill_path,
+        )
+        for item in inspection.retained_policies
+    ]
+    assert actual_retained == expected_retained
+    if case["code"] == "skill-policy-retained":
+        assert inspection.diagnostic is None
+    else:
+        assert (inspection.diagnostic.code if inspection.diagnostic else None) == case["code"]
+    plan = preview_loadout_guarded_removal(
+        "toolbox",
+        first.location,
+        store,
+        home=home,
+        replace_modified=case["replace_modified"],
+    )
+    assert (plan.diagnostic.code if plan.diagnostic else None) == case["code"]
+    policy_file = root / case.get("policy_manifest", "setup/loadout.toml")
+    if case["code"] is not None:
+        assert not plan.applicable
+        assert plan.diagnostic is not None
+        assert plan.lifecycle.error is not None
+        if case["code"] == "skill-policy-retained":
+            first_retained = expected_retained[0]
+            expected_msg = (
+                f"Skill policy for '{first_retained[0]}' is still used by source "
+                f"'{first_retained[4]}' in profile '{first_retained[2]}'"
+            )
+            assert plan.diagnostic.message == expected_msg
+            assert plan.diagnostic.path == first_retained[5]
+            assert plan.lifecycle.error.code is ErrorCode.CONFLICT
+        else:
+            expected_err = (
+                ErrorCode.CONCURRENT_CHANGE
+                if case["code"] == "concurrent-change"
+                else ErrorCode.UNSUPPORTED
+            )
+            assert plan.lifecycle.error.code is expected_err
+        assert apply_loadout(plan).lifecycle.status is OperationStatus.FAILED
+        assert ("skills.review" in policy_file.read_text()) == case["policy_kept"]
+    else:
+        assert plan.applicable
+        assert apply_loadout(plan).lifecycle.status is OperationStatus.APPLIED
+        assert ("skills.review" in policy_file.read_text()) == case["policy_kept"]
+        assert not (first.location.source_path / "skills/review/SKILL.md").exists()
+
+
+@pytest.mark.integration
+def test_guarded_removal_detects_concurrent_profile_and_skill_changes(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    home, source, _ = setup_files(
+        root,
+        "[[source]]\nname = 'local'\npath = '.'\n"
+        "[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n",
+    )
+    (root / "shared").mkdir()
+    store = DirectoryStore(root / "state")
+    first = preview_loadout(
+        review_skill(),
+        choose(home, Agent.CLAUDE),
+        store,
+        platform=Platform.LINUX,
+    )
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+
+    plan_profile = preview_loadout_guarded_removal("toolbox", first.location, store, home=home)
+    assert plan_profile.applicable
+    (root / "work-ext/skills/review").mkdir(parents=True)
+    (root / "work-ext/skills/review/SKILL.md").write_text("# review\n")
+    (source / "work.toml").write_text(
+        "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n"
+    )
+    result_profile = apply_loadout(plan_profile).lifecycle
+    assert result_profile.status is OperationStatus.FAILED
+    assert result_profile.error is not None
+    assert result_profile.error.code is ErrorCode.CONCURRENT_CHANGE
+    assert "skills.review" in (source / "loadout.toml").read_text()
+
+    (source / "work.toml").unlink()
+    plan_skill = preview_loadout_guarded_removal("toolbox", first.location, store, home=home)
+    assert plan_skill.applicable
+    (root / "shared/skills/review").mkdir(parents=True)
+    (root / "shared/skills/review/SKILL.md").write_text("# review\n")
+    result_skill = apply_loadout(plan_skill).lifecycle
+    assert result_skill.status is OperationStatus.FAILED
+    assert result_skill.error is not None
+    assert result_skill.error.code is ErrorCode.CONCURRENT_CHANGE
+    assert "skills.review" in (source / "loadout.toml").read_text()
+
+
+@pytest.mark.integration
+def test_guarded_removal_handles_symlinked_skill_and_legacy_policy(
+    tmp_path: Path, legacy_policy: tuple[Path, LoadoutPreview]
+) -> None:
+    source, plan = legacy_policy
+    root = tmp_path.resolve()
+    store = DirectoryStore(root / "state")
+    target_skill = root / "external-copy/skills/review"
+    target_skill.mkdir(parents=True)
+    (target_skill / "SKILL.md").write_text("# review\n")
+    shared_skills = root / "shared/skills"
+    shared_skills.mkdir(parents=True)
+    (shared_skills / "review").symlink_to(target_skill)
+    (source / "loadout.toml").write_text(
+        "[[source]]\nname = 'local'\npath = '.'\n"
+        "[[source]]\nname = 'shared'\npath = '../shared'\n"
+        '[claude]\n[skills.review]\nagents = ["claude"]\nrender = false\n'
+    )
+    guarded = preview_loadout_guarded_removal("toolbox", plan.location, store, home=root / "home")
+    assert not guarded.applicable
+    assert guarded.diagnostic is not None
+    assert guarded.diagnostic.code == "skill-policy-retained"
+    assert guarded.diagnostic.path == (target_skill / "SKILL.md").resolve()
+
+
+@pytest.mark.integration
+def test_guarded_removal_untracked_and_non_skill_bundles_succeed(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    home, source, _ = setup_files(
+        root, "[[source]]\nname = 'local'\npath = '.'\n[claude]\ninstructions = []\n"
+    )
+    store = DirectoryStore(root / "state")
+    location = choose(home, Agent.CLAUDE).location
+    assert inspect_loadout_removal("missing", location, store, home=home).retained_policies == ()
+    bundle = Bundle.from_artifacts(
+        BundleIdentity("notes", "1"), [InstructionArtifact("guide", "Hello.")]
+    )
+    first = preview_loadout(bundle, choose(home, Agent.CLAUDE), store, platform=Platform.LINUX)
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    shutil.rmtree(source)
+    assert inspect_loadout_removal("notes", first.location, store, home=home).diagnostic is None
+    guarded = preview_loadout_guarded_removal(
+        "notes", first.location, store, home=home, replace_modified=True
+    )
+    plain = preview_loadout_removal("notes", first.location, store, replace_modified=True)
+    assert guarded.diagnostic is None
+    assert guarded.applicable == plain.applicable
+
+
+@pytest.mark.integration
+def test_guarded_removal_blocks_missing_root_for_owned_skill(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    home, source, _ = setup_files(root, "[[source]]\nname = 'local'\npath = '.'\n[claude]\n")
+    store = DirectoryStore(root / "state")
+    first = preview_loadout(
+        review_skill(), choose(home, Agent.CLAUDE), store, platform=Platform.LINUX
+    )
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    shutil.rmtree(source)
+    inspection = inspect_loadout_removal("toolbox", first.location, store, home=home)
+    assert inspection.diagnostic is not None
+    assert inspection.diagnostic.code == "invalid-source"
+    plan = preview_loadout_guarded_removal(
+        "toolbox", first.location, store, home=home, replace_modified=True
+    )
+    assert not plan.applicable
+    assert plan.diagnostic is not None
+    assert plan.diagnostic.code == "invalid-source"
+
+
+@pytest.mark.integration
+def test_guarded_removal_case_alias_of_owned_source_is_clean(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    ext = root / "ext"
+    ext.mkdir()
+    upper = root / "EXT"
+    if not upper.exists():
+        pytest.skip("requires a case-insensitive filesystem")
+    home, source, _ = setup_files(root, "[[source]]\nname = 'ext'\npath = '../ext'\n[claude]\n")
+    store = DirectoryStore(root / "state")
+    discovered = discover_loadout(home)
+    assert discovered.setup is not None
+    first = preview_loadout(
+        review_skill(),
+        discovered.setup.select("ext", [Agent.CLAUDE]),
+        store,
+        platform=Platform.LINUX,
+    )
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    (source / "loadout.toml").write_text(
+        "[[source]]\nname = 'ext'\npath = '../EXT'\n[claude]\n"
+        '[skills.review]\nharnesses = ["claude"]\nrender = false\n'
+    )
+    inspection = inspect_loadout_removal("toolbox", first.location, store, home=home)
+    assert inspection.diagnostic is None
+    assert inspection.retained_policies == ()
+    (root / "shared/skills/review").mkdir(parents=True)
+    (root / "shared/skills/review/SKILL.md").write_text("# review\n")
+    (source / "loadout.toml").write_text(
+        "[[source]]\nname = 'ext'\npath = '../EXT'\n"
+        "[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n"
+        '[skills.review]\nharnesses = ["claude"]\nrender = false\n'
+    )
+    second = inspect_loadout_removal("toolbox", first.location, store, home=home)
+    assert len(second.retained_policies) == 1
+    assert second.retained_policies[0].source_name == "shared"
+
+
+@pytest.mark.integration
+def test_guarded_removal_with_owned_mcp_toml_succeeds(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    home, source, _ = setup_files(root, "[[source]]\nname = 'local'\npath = '.'\n[claude]\n")
+    store = DirectoryStore(root / "state")
+    doc = BundleEntry("SKILL.md", b"---\nname: review\ndescription: Review\n---\n")
+    bundle = Bundle.from_artifacts(
+        BundleIdentity("combo", "1"),
+        [
+            SkillArtifact("skill", "review", TreeContent([doc])),
+            McpArtifact("server", "review-server", Command(["review"])),
+        ],
+    )
+    first = preview_loadout(bundle, choose(home, Agent.CLAUDE), store, platform=Platform.LINUX)
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+    assert (source / "mcp.toml").exists()
+    plan = preview_loadout_guarded_removal("combo", first.location, store, home=home)
+    assert plan.applicable
+    result = apply_loadout(plan).lifecycle
+    assert result.status is OperationStatus.APPLIED
+    assert not (source / "mcp.toml").exists()
+    assert "skills.review" not in (source / "loadout.toml").read_text()
+
+
+@pytest.mark.integration
+def test_guarded_removal_rejects_directory_as_policy_manifest_and_dir_to_file_swap(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    home, source, _ = setup_files(root, "[[source]]\nname = 'local'\npath = '.'\n[claude]\n")
+    store = DirectoryStore(root / "state")
+    first = preview_loadout(
+        review_skill(), choose(home, Agent.CLAUDE), store, platform=Platform.LINUX
+    )
+    assert apply_loadout(first).lifecycle.status is OperationStatus.APPLIED
+
+    dir_profile = source / "work.toml"
+    dir_profile.mkdir()
+    plan = preview_loadout_guarded_removal("toolbox", first.location, store, home=home)
+    assert plan.applicable
+    shutil.rmtree(dir_profile)
+    (root / "work-ext/skills/review").mkdir(parents=True)
+    (root / "work-ext/skills/review/SKILL.md").write_text("# review\n")
+    dir_profile.write_text(
+        "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n"
+    )
+    swapped = apply_loadout(plan).lifecycle
+    assert swapped.status is OperationStatus.FAILED
+    assert swapped.error is not None
+    assert swapped.error.code is ErrorCode.CONCURRENT_CHANGE
+
+    (source / "loadout.toml").unlink()
+    (source / "loadout.toml").mkdir()
+    inspection = inspect_loadout_removal("toolbox", first.location, store, home=home)
+    assert inspection.diagnostic is not None
+    assert inspection.diagnostic.code == "invalid-manifest"

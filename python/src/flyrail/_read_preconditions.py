@@ -1,4 +1,5 @@
 import hashlib
+import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,10 +18,16 @@ class ReadPrecondition:
     resolved: Path
     identity: tuple[int, ...] | None
     digest: bytes | None
+    listing: tuple[str, ...] | None = None
+    ignore: frozenset[str] = frozenset()
 
     def require(self) -> None:
         try:
-            current, _ = read_input(self.path, expected=self.resolved)
+            current = (
+                read_input(self.path, expected=self.resolved)[0]
+                if self.listing is None
+                else read_listing(self.path, expected=self.resolved, ignore=self.ignore)
+            )
         except (OSError, ObservationFailure, RuntimeError, ValueError) as error:
             raise self.changed() from error
         if current != self:
@@ -84,3 +91,31 @@ def read_input(
     return ReadPrecondition(
         path, physical, identity, None if data is None else hashlib.sha256(data).digest()
     ), data
+
+
+def read_listing(
+    path: Path, *, expected: Path | None = None, ignore: frozenset[str] = frozenset()
+) -> ReadPrecondition:
+    physical = _canonical_input(path)
+    if expected is not None and physical != expected:
+        raise failure(ErrorCode.CONCURRENT_CHANGE, "Loadout input path changed", path)
+    parents = ancestors(physical)
+    reader = Observer()
+    info = reader.metadata(physical)
+    if info is None or not stat.S_ISDIR(info.st_mode):
+        raise failure(ErrorCode.CONCURRENT_CHANGE, "Loadout directory changed", path)
+    identity = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+    names = tuple(
+        sorted(
+            entry.name
+            for entry in os.scandir(physical)
+            if not entry.name.startswith(".")
+            and entry.name.lower().endswith(".toml")
+            and entry.name not in ignore
+            and not entry.is_dir(follow_symlinks=False)
+        )
+    )
+    reader.finish()
+    if _canonical_input(path) != physical or ancestors(physical) != parents:
+        raise failure(ErrorCode.CONCURRENT_CHANGE, "Loadout input path changed", path)
+    return ReadPrecondition(path, physical, identity, None, names, ignore)

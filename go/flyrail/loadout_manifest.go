@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,10 +23,16 @@ type loadoutInput struct {
 	path, resolved string
 	info           *sysx.Metadata
 	digest         [sha256.Size]byte
+	hasListing     bool
+	listing        []string
+	ignore         []string
 }
 
 func (expected loadoutInput) equal(current loadoutInput) bool {
-	if current.resolved != expected.resolved || current.digest != expected.digest {
+	if current.resolved != expected.resolved || current.digest != expected.digest || current.hasListing != expected.hasListing {
+		return false
+	}
+	if expected.hasListing && (!slices.Equal(expected.listing, current.listing) || !slices.Equal(expected.ignore, current.ignore)) {
 		return false
 	}
 	if current.info == nil || expected.info == nil {
@@ -36,11 +43,63 @@ func (expected loadoutInput) equal(current loadoutInput) bool {
 }
 
 func (expected loadoutInput) require() *TargetError {
+	if expected.hasListing {
+		current, err := captureLoadoutListing(expected.path, expected.resolved, expected.ignore)
+		if err != nil || !expected.equal(current) {
+			return failure(CodeConcurrentChange, "Loadout routing input changed", expected.path)
+		}
+		return nil
+	}
 	current, _, err := captureLoadoutInput(expected.path, expected.resolved)
 	if err != nil || !expected.equal(current) {
 		return failure(CodeConcurrentChange, "Loadout routing input changed", expected.path)
 	}
 	return nil
+}
+
+func captureLoadoutListing(path, expected string, ignore []string) (loadoutInput, error) {
+	physical, err := canonicalLoadoutPath(path)
+	if err != nil {
+		return loadoutInput{}, err
+	}
+	if expected != "" && physical != expected {
+		return loadoutInput{}, fmt.Errorf("loadout input path changed at %s", path)
+	}
+	info, failed := optionalLstat(physical)
+	if failed != nil || info == nil || !info.IsDir() {
+		return loadoutInput{}, fmt.Errorf("loadout directory changed at %s", path)
+	}
+	parents, failed := captureAncestors(physical)
+	if failed != nil {
+		return loadoutInput{}, failed
+	}
+	entries, err := os.ReadDir(physical)
+	if err != nil {
+		return loadoutInput{}, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !strings.EqualFold(filepath.Ext(name), ".toml") || slices.Contains(ignore, name) {
+			continue
+		}
+		if entry.Type().IsDir() {
+			continue
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	after, failed := optionalLstat(physical)
+	currentParents, failedParents := captureAncestors(physical)
+	if failed != nil || failedParents != nil || !sameOptionalMetadata(info, after) || !ancestorsEqual(parents, currentParents) {
+		return loadoutInput{}, fmt.Errorf("loadout directory changed while reading %s", path)
+	}
+	if current, err := canonicalLoadoutPath(path); err != nil || current != physical {
+		return loadoutInput{}, fmt.Errorf("loadout input path changed while reading %s", path)
+	}
+	return loadoutInput{
+		path: path, resolved: physical, info: info, hasListing: true, listing: names, ignore: slices.Clone(ignore),
+	}, nil
 }
 
 func (expected loadoutInput) requireBinding() *TargetError {
@@ -158,6 +217,21 @@ func (inputs loadoutInputs) read(path, code, boundary string) (loadoutInput, []b
 	return stamp, data, nil
 }
 
+func (inputs loadoutInputs) readListing(path string, ignore []string) ([]string, error) {
+	sortedIgnore := slices.Clone(ignore)
+	slices.Sort(sortedIgnore)
+	stamp, err := captureLoadoutListing(path, "", sortedIgnore)
+	if err != nil {
+		return nil, loadoutIssue("invalid-source", err.Error(), path)
+	}
+	key := "listing\x00" + path
+	if previous, exists := inputs[key]; exists && !previous.equal(stamp) {
+		return nil, loadoutIssue("concurrent-change", "Loadout directory changed during scan", path)
+	}
+	inputs[key] = stamp
+	return slices.Clone(stamp.listing), nil
+}
+
 func (inputs loadoutInputs) conditions() []loadoutInput {
 	paths := slices.Sorted(maps.Keys(inputs))
 	out := make([]loadoutInput, len(paths))
@@ -211,7 +285,11 @@ func loadoutSourcePath(raw, home, relative string) (string, bool) {
 	case raw == "~":
 		return home, true
 	case strings.HasPrefix(raw, "~/"):
-		return home + string(filepath.Separator) + raw[2:], true
+		suffix := strings.TrimLeft(raw[2:], "/")
+		if suffix == "" {
+			return home, true
+		}
+		return filepath.Join(home, suffix), true
 	case raw == "" || strings.HasPrefix(raw, "~") || strings.ContainsRune(raw, '\x00'):
 		return "", false
 	case loadoutAbsolute(raw):

@@ -49,11 +49,17 @@ pub struct ReadPrecondition {
     resolved: PathBuf,
     identity: Option<(u64, u64, u32, u32, u32)>,
     digest: Option<String>,
+    listing: Option<Vec<String>>,
+    ignore: BTreeSet<String>,
 }
 
 impl ReadPrecondition {
     pub(crate) fn physical(&self) -> &Path {
         &self.resolved
+    }
+
+    pub(crate) const fn exists(&self) -> bool {
+        self.identity.is_some()
     }
 
     pub(crate) fn require_binding(&self) -> Result<(), TargetError> {
@@ -69,7 +75,13 @@ impl ReadPrecondition {
     }
 
     pub fn require(&self) -> Result<(), TargetError> {
-        if capture(&self.path, Some(&self.resolved)).is_ok_and(|(current, _)| current == *self) {
+        let matches = if self.listing.is_some() {
+            capture_listing(&self.path, Some(&self.resolved), &self.ignore)
+                .is_ok_and(|current| current == *self)
+        } else {
+            capture(&self.path, Some(&self.resolved)).is_ok_and(|(current, _)| current == *self)
+        };
+        if matches {
             Ok(())
         } else {
             Err(failure(
@@ -163,20 +175,136 @@ fn capture(
             digest: data
                 .as_deref()
                 .map(|bytes| sha256_hex(&Sha256::digest(bytes))),
+            listing: None,
+            ignore: BTreeSet::new(),
         },
         data,
     ))
 }
 
+fn capture_listing(
+    path: &Path,
+    expected: Option<&Path>,
+    ignore: &BTreeSet<String>,
+) -> Result<ReadPrecondition, TargetError> {
+    let resolve =
+        || resolved(path).map_err(|error| failure(ErrorCode::IoError, error.to_string(), path));
+    let physical = resolve()?;
+    if expected.is_some_and(|expected| expected != physical) {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "Loadout input path changed",
+            path,
+        ));
+    }
+    let parents = ancestors(&physical)?;
+    let info = fs::symlink_metadata(&physical)
+        .map_err(|error| failure(ErrorCode::ConcurrentChange, error.to_string(), path))?;
+    if !info.is_dir() {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "Loadout directory changed",
+            path,
+        ));
+    }
+    let identity = (info.dev(), info.ino(), info.mode(), info.uid(), info.gid());
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&physical)
+        .map_err(|error| failure(ErrorCode::IoError, error.to_string(), path))?
+    {
+        let entry = entry.map_err(|error| failure(ErrorCode::IoError, error.to_string(), path))?;
+        let raw_name = entry.file_name();
+        let name = raw_name.to_str().ok_or_else(|| {
+            failure(
+                ErrorCode::UnsafePath,
+                "Non-UTF-8 entry in Loadout root",
+                path,
+            )
+        })?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| failure(ErrorCode::IoError, error.to_string(), path))?;
+        if file_type.is_dir() {
+            continue;
+        }
+        if !name.starts_with('.')
+            && !ignore.contains(name)
+            && Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    let after = fs::symlink_metadata(&physical)
+        .map_err(|error| failure(ErrorCode::ConcurrentChange, error.to_string(), path))?;
+    if (
+        after.dev(),
+        after.ino(),
+        after.mode(),
+        after.uid(),
+        after.gid(),
+    ) != identity
+        || resolve()? != physical
+        || ancestors(&physical)? != parents
+    {
+        return Err(failure(
+            ErrorCode::ConcurrentChange,
+            "Loadout input path changed",
+            path,
+        ));
+    }
+    Ok(ReadPrecondition {
+        path: path.to_owned(),
+        resolved: physical,
+        identity: Some(identity),
+        digest: None,
+        listing: Some(names),
+        ignore: ignore.clone(),
+    })
+}
+
 #[derive(Default)]
-pub(super) struct Inputs(BTreeMap<PathBuf, ReadPrecondition>);
+pub(super) struct Inputs {
+    reads: BTreeMap<PathBuf, ReadPrecondition>,
+    listings: BTreeMap<PathBuf, ReadPrecondition>,
+}
 
 impl Inputs {
     pub(super) fn conditions(self) -> Vec<ReadPrecondition> {
-        self.0.into_values().collect()
+        self.reads
+            .into_values()
+            .chain(self.listings.into_values())
+            .collect()
     }
 
-    fn read(
+    pub(super) fn physical(&self, path: &Path) -> Option<&Path> {
+        self.reads.get(path).map(|read| read.resolved.as_path())
+    }
+
+    pub(super) fn listing(
+        &mut self,
+        path: &Path,
+        ignore: &BTreeSet<String>,
+    ) -> Result<Vec<String>, LoadoutDiagnostic> {
+        let current = capture_listing(path, None, ignore)
+            .map_err(|error| LoadoutDiagnostic::at("invalid-source", error.message(), path))?;
+        if self
+            .listings
+            .insert(path.to_owned(), current.clone())
+            .is_some_and(|previous| previous != current)
+        {
+            return Err(LoadoutDiagnostic::at(
+                "concurrent-change",
+                "Loadout directory changed during scan",
+                path,
+            ));
+        }
+        Ok(current.listing.unwrap_or_default())
+    }
+
+    pub(super) fn read(
         &mut self,
         path: &Path,
         code: &'static str,
@@ -194,7 +322,7 @@ impl Inputs {
         let (current, data) = capture(path, Some(&physical))
             .map_err(|error| LoadoutDiagnostic::at(code, error.message(), path))?;
         if self
-            .0
+            .reads
             .insert(path.to_owned(), current.clone())
             .is_some_and(|previous| previous != current)
         {
@@ -498,7 +626,7 @@ fn profile_chain(
     let mut seen = BTreeSet::new();
     loop {
         let physical = inputs
-            .0
+            .reads
             .get(&path)
             .map(|read| read.resolved.clone())
             .ok_or_else(|| {
@@ -1069,7 +1197,7 @@ pub(super) fn load(
     let legacy = profile == "loadout"
         || !first.contains_key("extends")
         || inputs
-            .0
+            .reads
             .get(&requested)
             .is_none_or(|read| read.identity.is_none());
     let mut data = Table::new();

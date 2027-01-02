@@ -17,10 +17,45 @@ private struct LoadoutVector: Decodable {
     let instructionKey: [String]?
 }
 
+private struct LoadoutGuardRetained: Decodable {
+    let skill: String
+    let manifest: String
+    let profile: String
+    let profileManifest: String
+    let sourceName: String
+    let skillPath: String
+}
+
+private struct LoadoutGuardMove: Decodable {
+    let from: String
+    let to: String
+}
+
+private struct LoadoutGuardMutations: Decodable {
+    let delete: [String]?
+    let move: [LoadoutGuardMove]?
+    let write: [String: String]?
+    let symlink: [String: String]?
+}
+
+private struct LoadoutGuardVector: Decodable {
+    let name: String
+    let files: [String: String]
+    let source: String
+    let harnesses: [String]
+    let afterInstall: LoadoutGuardMutations?
+    let replaceModified: Bool
+    let code: String?
+    let retained: [LoadoutGuardRetained]
+    let policyKept: Bool
+    let policyManifest: String?
+}
+
 private struct LoadoutVectors: Decodable {
     let discovery: [LoadoutVector]
     let mcpPreviews: [LoadoutMCPVector]
     let skillLifecycles: [LoadoutSkillVector]
+    let skillRemovalGuards: [LoadoutGuardVector]
 }
 
 private struct LoadoutSkillVector: Decodable {
@@ -424,4 +459,150 @@ func loadoutDanglingRegistryParentSymlinkReportsInvalidRegistry() throws {
         throw FlyrailValueError("Expected an invalid registry diagnostic")
     }
     #expect(diagnostic.code == "invalid-registry")
+}
+
+private func applyGuardMutations(_ root: NativeTestRoot, _ mutations: LoadoutGuardMutations?) throws {
+    guard let mutations else { return }
+    let fm = FileManager.default
+    for rel in mutations.delete ?? [] {
+        let target = root.url.appending(path: rel)
+        if fm.fileExists(atPath: target.path) || (try? fm.destinationOfSymbolicLink(atPath: target.path)) != nil {
+            try fm.removeItem(at: target)
+        }
+    }
+    for move in mutations.move ?? [] {
+        let destination = root.url.appending(path: move.to)
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: root.url.appending(path: move.from), to: destination)
+    }
+    for (rel, content) in mutations.write ?? [:] {
+        let rendered = content.replacingOccurrences(of: "{root}", with: root.url.path)
+        try sourceFile(root, rel, rendered)
+    }
+    for (rel, targetRel) in mutations.symlink ?? [:] {
+        let link = root.url.appending(path: rel)
+        try fm.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: root.url.appending(path: targetRel).path)
+    }
+}
+
+@Test
+func loadoutSharedSkillRemovalGuards() throws {
+    let vectors = try loadoutVectors()
+    let bundle = try loadoutCaseAliasSkill("1")
+    for vector in vectors.skillRemovalGuards {
+        let root = try NativeTestRoot()
+        defer { try? root.cleanup() }
+        for (path, contents) in vector.files {
+            try sourceFile(root, path, contents.replacingOccurrences(of: "{root}", with: root.url.path))
+        }
+        let home = try root.child("home")
+        guard case let .available(setup) = try discoverLoadout(home: home) else {
+            throw FlyrailValueError("Expected available setup for \(vector.name)")
+        }
+        let agents = try vector.harnesses.map { name in
+            guard let agent = Agent(rawValue: name) else { throw FlyrailValueError("Invalid agent \(name)") }
+            return agent
+        }
+        let destination = try setup.select(source: vector.source, harnesses: agents)
+        let first = try previewLoadout(
+            bundle: bundle, destination: destination, store: root.store, options: LoadoutOptions(platform: .macOS),
+        )
+        #expect(applyLoadout(first).lifecycle.status == .applied, "\(vector.name)")
+        try applyGuardMutations(root, vector.afterInstall)
+        let inspection = try inspectLoadoutRemoval(
+            bundleID: bundle.identity.id, location: first.location, store: root.store, home: home,
+        )
+        let expectedRetained = try vector.retained.map { item in
+            let manifest = try NativeTransactionDirectory.physicalLocation(root.child(item.manifest))
+            let profileManifest = try NativeTransactionDirectory.physicalLocation(root.child(item.profileManifest))
+            let path = try NativeTransactionDirectory.physicalLocation(root.child(item.skillPath))
+            return (item.skill, manifest, item.profile, profileManifest, item.sourceName, path)
+        }
+        let actualRetained = inspection.retainedPolicies.map {
+            ($0.skill, $0.manifest, $0.profile, $0.profileManifest, $0.sourceName, $0.skillPath)
+        }
+        #expect(actualRetained.count == expectedRetained.count, "\(vector.name)")
+        for (actual, expected) in zip(actualRetained, expectedRetained) {
+            #expect(actual == expected, "\(vector.name)")
+        }
+        let expectedInspectionCode = vector.code == "skill-policy-retained" ? nil : vector.code
+        #expect(inspection.diagnostic?.code == expectedInspectionCode, "\(vector.name)")
+        let plan = try previewLoadoutGuardedRemoval(
+            bundleID: bundle.identity.id, location: first.location, store: root.store,
+            home: home, replaceModified: vector.replaceModified,
+        )
+        #expect(plan.diagnostic?.code == vector.code, "\(vector.name)")
+        if let code = vector.code {
+            #expect(!plan.applicable, "\(vector.name)")
+            if code == "skill-policy-retained", let firstRetained = expectedRetained.first {
+                let message = "Skill policy for '\(firstRetained.0)' is still used by source '\(firstRetained.4)' in profile '\(firstRetained.2)'"
+                #expect(plan.diagnostic?.message == message, "\(vector.name)")
+                #expect(plan.diagnostic?.path == firstRetained.5, "\(vector.name)")
+                #expect(plan.lifecycle.error?.code == .conflict, "\(vector.name)")
+            } else {
+                let expectedError: ErrorCode = code == "concurrent-change" ? .concurrentChange : .unsupported
+                #expect(plan.lifecycle.error?.code == expectedError, "\(vector.name)")
+            }
+            #expect(applyLoadout(plan).lifecycle.status == .failed, "\(vector.name)")
+        } else {
+            #expect(plan.applicable, "\(vector.name)")
+            #expect(applyLoadout(plan).lifecycle.status == .applied, "\(vector.name)")
+            let ownedSkill = first.location.sourcePath.displayString + "/skills/review/SKILL.md"
+            #expect(!FileManager.default.fileExists(atPath: ownedSkill), "\(vector.name)")
+        }
+        let policyRel = vector.policyManifest ?? "setup/loadout.toml"
+        let manifest = try String(contentsOf: root.url.appending(path: policyRel), encoding: .utf8)
+        #expect(manifest.contains("skills.review") == vector.policyKept, "\(vector.name)")
+    }
+}
+
+@Test
+func loadoutGuardedRemovalDetectsConcurrentChanges() throws {
+    let root = try NativeTestRoot()
+    defer { try? root.cleanup() }
+    try sourceFile(root, "home/.config/loadout/config.toml", "source = '\(root.url.path)/setup'\n")
+    try sourceFile(
+        root, "setup/loadout.toml",
+        "[[source]]\nname = 'local'\npath = '.'\n[[source]]\nname = 'shared'\npath = '../shared'\n[claude]\n",
+    )
+    try FileManager.default.createDirectory(at: root.url.appending(path: "shared"), withIntermediateDirectories: true)
+    let home = try root.child("home")
+    guard case let .available(setup) = try discoverLoadout(home: home) else {
+        throw FlyrailValueError("Expected available setup")
+    }
+    let destination = try setup.select(source: "local", harnesses: [.claude])
+    let first = try previewLoadout(
+        bundle: loadoutCaseAliasSkill("1"), destination: destination, store: root.store,
+        options: LoadoutOptions(platform: .macOS),
+    )
+    #expect(applyLoadout(first).lifecycle.status == .applied)
+
+    let planProfile = try previewLoadoutGuardedRemoval(
+        bundleID: "toolbox", location: first.location, store: root.store, home: home,
+    )
+    #expect(planProfile.applicable)
+    try sourceFile(root, "work-ext/skills/review/SKILL.md", "# review\n")
+    try sourceFile(
+        root,
+        "setup/work.toml",
+        "extends = 'default'\n[[source]]\nname = 'work-ext'\npath = '../work-ext'\n",
+    )
+    let resultProfile = applyLoadout(planProfile).lifecycle
+    #expect(resultProfile.status == .failed)
+    #expect(resultProfile.error?.code == .concurrentChange)
+    #expect(try String(contentsOf: root.url.appending(path: "setup/loadout.toml"), encoding: .utf8)
+        .contains("skills.review"))
+
+    try FileManager.default.removeItem(at: root.url.appending(path: "setup/work.toml"))
+    let planSkill = try previewLoadoutGuardedRemoval(
+        bundleID: "toolbox", location: first.location, store: root.store, home: home,
+    )
+    #expect(planSkill.applicable)
+    try sourceFile(root, "shared/skills/review/SKILL.md", "# review\n")
+    let resultSkill = applyLoadout(planSkill).lifecycle
+    #expect(resultSkill.status == .failed)
+    #expect(resultSkill.error?.code == .concurrentChange)
+    #expect(try String(contentsOf: root.url.appending(path: "setup/loadout.toml"), encoding: .utf8)
+        .contains("skills.review"))
 }

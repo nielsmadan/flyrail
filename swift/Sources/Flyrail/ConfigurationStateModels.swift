@@ -388,4 +388,14 @@ public struct LifecyclePreview: Sendable, Hashable {
     public var applicable: Bool {
         error == nil && resources.allSatisfy { $0.error == nil && $0.recoveryPaths.isEmpty }
     }
+
+    package func withLoadoutReads(_ reads: [LoadoutRead]) throws -> Self {
+        try Self(
+            bundleID: bundleID, bundle: bundle, rendered: rendered, target: target,
+            acquisition: acquisition, replaceModified: replaceModified, index: indexRecord?.index,
+            generation: generation, resources: resources, error: error,
+            artifactsByResource: artifactsByResource, loadoutReads: reads, indexRecord: indexRecord,
+            loadoutPolicy: loadoutPolicy, scopeIndexes: scopeIndexes, completedRetirements: completedRetirements,
+        )
+    }
 }

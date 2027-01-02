@@ -3,10 +3,15 @@ mod manifest;
 mod render;
 pub(crate) mod state;
 
+use crate::authority::{ClaimSelector, Ownership};
 use crate::configuration::{
     InstallationObservation, InstallationResult, InstallationTarget, LifecyclePreview,
 };
+use crate::content::SelectorPart;
 use crate::observations::{ErrorCode, TargetError};
+use crate::resource_models::{IndexRecord, Receipt, ResourceKind};
+use crate::state::{read_record, resource_key, store_lock};
+use crate::validation::validate_identifier;
 use crate::{
     Acquisition, Agent, Bundle, HookRuntime, Notice, NoticeKind, OperationStatus, Platform,
     RenderedBundle, StateStore, ValueError,
@@ -410,6 +415,80 @@ impl LoadoutResult {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoadoutRetainedSkillPolicy {
+    manifest: PathBuf,
+    skill: String,
+    profile: String,
+    profile_manifest: PathBuf,
+    source_name: String,
+    skill_path: PathBuf,
+}
+
+type PolicySortKey<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [u8], &'a [u8], &'a [u8]);
+
+impl LoadoutRetainedSkillPolicy {
+    fn sort_key(&self) -> PolicySortKey<'_> {
+        (
+            self.manifest.as_os_str().as_encoded_bytes(),
+            self.skill.as_bytes(),
+            self.profile.as_bytes(),
+            self.profile_manifest.as_os_str().as_encoded_bytes(),
+            self.source_name.as_bytes(),
+            self.skill_path.as_os_str().as_encoded_bytes(),
+        )
+    }
+    pub fn skill(&self) -> &str {
+        &self.skill
+    }
+    pub fn manifest(&self) -> &Path {
+        &self.manifest
+    }
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+    pub fn profile_manifest(&self) -> &Path {
+        &self.profile_manifest
+    }
+    pub fn source_name(&self) -> &str {
+        &self.source_name
+    }
+    pub fn skill_path(&self) -> &Path {
+        &self.skill_path
+    }
+}
+
+impl Ord for LoadoutRetainedSkillPolicy {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sort_key().cmp(&other.sort_key())
+    }
+}
+
+impl PartialOrd for LoadoutRetainedSkillPolicy {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoadoutRemovalInspection {
+    location: LoadoutLocation,
+    retained_policies: Vec<LoadoutRetainedSkillPolicy>,
+    diagnostic: Option<LoadoutDiagnostic>,
+}
+
+impl LoadoutRemovalInspection {
+    pub const fn location(&self) -> &LoadoutLocation {
+        &self.location
+    }
+    pub fn retained_policies(&self) -> &[LoadoutRetainedSkillPolicy] {
+        &self.retained_policies
+    }
+    pub const fn diagnostic(&self) -> Option<&LoadoutDiagnostic> {
+        self.diagnostic.as_ref()
+    }
+}
+
 pub fn discover_loadout(
     home: &Path,
     config_home: Option<&Path>,
@@ -611,6 +690,544 @@ pub fn preview_loadout_removal(
         &target,
         replace_modified,
     )?;
+    let diagnostic = source_diagnostic(&lifecycle);
+    Ok(LoadoutPreview {
+        location: location.clone(),
+        lifecycle,
+        impact: Vec::new(),
+        diagnostic,
+    })
+}
+
+const NON_PROFILE_TOML: &[&str] = &["mcp.toml", "permissions.toml", "mcp-permissions.toml"];
+
+const fn is_blocking_code(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::RecoveryNeeded | ErrorCode::InvalidState | ErrorCode::IoError | ErrorCode::Busy
+    )
+}
+
+fn has_lifecycle_block(lifecycle: &LifecyclePreview) -> bool {
+    lifecycle
+        .error()
+        .is_some_and(|error| is_blocking_code(error.code()))
+        || lifecycle.resources().iter().any(|item| {
+            !item.recovery_paths().is_empty()
+                || item
+                    .error()
+                    .is_some_and(|error| is_blocking_code(error.code()))
+        })
+}
+
+fn canonical_safe(path: &Path) -> PathBuf {
+    manifest::resolved(path).unwrap_or_else(|_| path.to_owned())
+}
+
+enum PolicyCollectionError {
+    Diagnostic(LoadoutDiagnostic),
+    Store(TargetError),
+}
+
+type RetiringPolicies = (BTreeSet<(PathBuf, String)>, BTreeSet<PathBuf>);
+
+#[allow(clippy::too_many_lines)]
+fn collect_retiring_policies(
+    bundle_id: &str,
+    location: &LoadoutLocation,
+    target: &InstallationTarget,
+) -> Result<RetiringPolicies, PolicyCollectionError> {
+    let store = target.store().as_ref();
+    let canonical_root = canonical_safe(&location.root);
+    let _index_guard = store_lock(
+        store,
+        &crate::lifecycle_impl::installation_key(bundle_id, target),
+        Duration::ZERO,
+    )
+    .map_err(PolicyCollectionError::Store)?;
+    let Some(record) = crate::lifecycle_impl::installation_index(bundle_id, target)
+        .map_err(PolicyCollectionError::Store)?
+    else {
+        return Ok((BTreeSet::new(), BTreeSet::new()));
+    };
+    let refs = crate::lifecycle_impl::recorded_references(Some(&record), target)
+        .map_err(PolicyCollectionError::Store)?;
+    let _resource_guards =
+        crate::resource_transaction::lock_resources(store, &refs, Duration::ZERO)
+            .map_err(PolicyCollectionError::Store)?;
+    let (index, retained): (
+        &crate::resource_models::Index,
+        &[(crate::resource_models::ResourceRef, Vec<String>)],
+    ) = match &record {
+        IndexRecord::Source(index) => (index, &[]),
+        IndexRecord::Loadout(envelope) => (envelope.index(), envelope.retained()),
+    };
+    let mut retiring = BTreeSet::new();
+    let mut owned_dirs = BTreeSet::new();
+    for reference in &refs {
+        let Some(receipt): Option<Receipt> = read_record(
+            store,
+            &resource_key(reference.destination(), "receipt"),
+            "Receipt",
+        )
+        .map_err(PolicyCollectionError::Store)?
+        else {
+            continue;
+        };
+        if receipt.resource() != reference {
+            return Err(PolicyCollectionError::Store(TargetError::new(
+                ErrorCode::InvalidState,
+                "Receipt does not match recorded resource authority",
+                Some(reference.destination().to_path_buf()),
+                None,
+            )));
+        }
+        let owned: Vec<_> = state::recorded_claims(index, &receipt, retained).collect();
+        if owned.is_empty() {
+            continue;
+        }
+        match reference.kind() {
+            ResourceKind::Document => {
+                let is_root_toml = reference
+                    .destination()
+                    .parent()
+                    .is_some_and(|parent| canonical_safe(parent) == canonical_root)
+                    && reference
+                        .destination()
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
+                if !is_root_toml {
+                    continue;
+                }
+                let canonical_dest = canonical_safe(reference.destination());
+                if canonical_dest.parent() != Some(canonical_root.as_path()) {
+                    return Err(PolicyCollectionError::Diagnostic(LoadoutDiagnostic::at(
+                        "escaped-path",
+                        "Policy manifest escapes global Loadout root",
+                        reference.destination(),
+                    )));
+                }
+                for item in owned {
+                    if item.claim().kind() == Ownership::Structured
+                        && let ClaimSelector::Structured(selector) = item.claim().selector()
+                        && let [SelectorPart::Key(first), SelectorPart::Key(second)] =
+                            selector.parts()
+                        && first.name() == "skills"
+                    {
+                        retiring.insert((canonical_dest.clone(), second.name().to_owned()));
+                    }
+                }
+            }
+            ResourceKind::SkillContainer => {
+                for item in owned {
+                    if item.claim().kind() == Ownership::Subtree
+                        && let ClaimSelector::Subtree(name) = item.claim().selector()
+                    {
+                        owned_dirs.insert(canonical_safe(&reference.destination().join(name)));
+                    }
+                }
+            }
+            ResourceKind::Tree => {
+                owned_dirs.insert(canonical_safe(reference.destination()));
+            }
+        }
+    }
+    Ok((retiring, owned_dirs))
+}
+
+#[allow(clippy::too_many_lines)]
+fn scan_retained_policies(
+    location: &LoadoutLocation,
+    home: &Path,
+    retiring: &BTreeSet<(PathBuf, String)>,
+    owned_dirs: &BTreeSet<PathBuf>,
+) -> Result<(Vec<LoadoutRetainedSkillPolicy>, Vec<ReadPrecondition>), LoadoutDiagnostic> {
+    let mut inputs = Inputs::default();
+    let root = inputs.directory(&location.root)?;
+    let policy_manifests: BTreeSet<&Path> =
+        retiring.iter().map(|(path, _)| path.as_path()).collect();
+    let policy_names: BTreeSet<&str> = policy_manifests
+        .iter()
+        .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+        .collect();
+    let ignore: BTreeSet<String> = NON_PROFILE_TOML
+        .iter()
+        .copied()
+        .filter(|name| !policy_names.contains(name))
+        .map(str::to_owned)
+        .collect();
+    let names = inputs.listing(&root, &ignore)?;
+    for manifest_path in &policy_manifests {
+        let missing = manifest_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_none_or(|name| !names.iter().any(|entry| entry == name));
+        if missing {
+            return Err(LoadoutDiagnostic::at(
+                "invalid-manifest",
+                format!("Missing policy manifest {}", manifest_path.display()),
+                manifest_path,
+            ));
+        }
+    }
+    let default_file = canonical_safe(&root.join("loadout.toml"));
+    let non_profile_files: BTreeSet<PathBuf> = ignore
+        .iter()
+        .map(|name| canonical_safe(&root.join(name)))
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        let mut dir_children = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let raw_name = entry.file_name();
+            let Some(name) = raw_name.to_str() else {
+                continue;
+            };
+            if !name.starts_with('.')
+                && Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                dir_children.push(path);
+            }
+        }
+        dir_children.sort();
+        for child in dir_children {
+            let _ = inputs.read(&child, "invalid-profile", Some(&root))?;
+        }
+    }
+    let mut found = BTreeSet::new();
+    for name in &names {
+        let entry = root.join(name);
+        let code = if name == "loadout.toml" {
+            "invalid-manifest"
+        } else {
+            "invalid-profile"
+        };
+        let table = inputs.table(&entry, code, Some(&root))?.ok_or_else(|| {
+            LoadoutDiagnostic::at(
+                "concurrent-change",
+                "Profile disappeared during scan",
+                &entry,
+            )
+        })?;
+        let physical_entry = inputs.physical(&entry).ok_or_else(|| {
+            LoadoutDiagnostic::at(code, "Profile provenance was not captured", &entry)
+        })?;
+        if physical_entry.parent() != Some(root.as_path()) {
+            return Err(LoadoutDiagnostic::at(
+                "escaped-path",
+                "Profile manifest must be a sibling of loadout.toml",
+                &entry,
+            ));
+        }
+        let is_default = physical_entry == default_file.as_path();
+        if non_profile_files.contains(physical_entry) && !policy_manifests.contains(physical_entry)
+        {
+            continue;
+        }
+        if !is_default
+            && !table.contains_key("extends")
+            && !policy_manifests.contains(physical_entry)
+        {
+            continue;
+        }
+        let profile_name = if is_default {
+            "default"
+        } else {
+            Path::new(name)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(name)
+        };
+        if !is_default
+            && profile_file(&root, profile_name)
+                .is_ok_and(|expected| canonical_safe(&expected) != physical_entry)
+        {
+            continue;
+        }
+        let manifest = manifest::load(&root, profile_name, home, &mut inputs)?;
+        let active_skills = manifest
+            .harnesses
+            .iter()
+            .any(|harness| harness.slices.contains("skills"));
+        if !active_skills {
+            continue;
+        }
+        let participating: Vec<_> = manifest
+            .sources
+            .iter()
+            .filter(|source| source.uses.contains("skills"))
+            .collect();
+        let Some(profile_manifest) = manifest.chain.first() else {
+            continue;
+        };
+        for (policy_manifest, skill) in retiring {
+            if !manifest.chain.contains(policy_manifest) {
+                continue;
+            }
+            let Some(declarations) = manifest.skill_policies.get(skill) else {
+                continue;
+            };
+            if !declarations.contains(policy_manifest) {
+                continue;
+            }
+            for source in &participating {
+                for relative in [
+                    format!("skills/{skill}/SKILL.md"),
+                    format!("skills/{skill}.local/SKILL.md"),
+                ] {
+                    let candidate = source.path.join(&relative);
+                    let physical_candidate = manifest::resolved(&candidate).map_err(|error| {
+                        LoadoutDiagnostic::at("invalid-source", error.to_string(), &candidate)
+                    })?;
+                    if owned_dirs
+                        .iter()
+                        .any(|owned| physical_candidate.starts_with(owned))
+                    {
+                        continue;
+                    }
+                    let (seen, data) = inputs.read(&candidate, "invalid-source", None)?;
+                    if data.is_none() {
+                        if seen.exists() {
+                            return Err(LoadoutDiagnostic::at(
+                                "invalid-source",
+                                format!("Expected a source file at {}", candidate.display()),
+                                &candidate,
+                            ));
+                        }
+                        continue;
+                    }
+                    found.insert(LoadoutRetainedSkillPolicy {
+                        manifest: policy_manifest.clone(),
+                        skill: skill.clone(),
+                        profile: profile_name.to_owned(),
+                        profile_manifest: profile_manifest.clone(),
+                        source_name: source.name.clone(),
+                        skill_path: seen.physical().to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    let conditions = inputs.conditions();
+    for condition in &conditions {
+        condition
+            .require()
+            .map_err(|error| LoadoutDiagnostic::changed(&error, &location.root))?;
+    }
+    let preconditions = conditions
+        .into_iter()
+        .filter(|condition| {
+            !owned_dirs
+                .iter()
+                .any(|owned| condition.physical().starts_with(owned))
+        })
+        .collect();
+    Ok((found.into_iter().collect(), preconditions))
+}
+
+fn removal_guard_state(
+    bundle_id: &str,
+    location: &LoadoutLocation,
+    store: Arc<dyn StateStore>,
+    home: &Path,
+) -> Result<
+    (
+        LoadoutRemovalInspection,
+        Vec<ReadPrecondition>,
+        Option<TargetError>,
+    ),
+    ValueError,
+> {
+    validate_identifier(bundle_id, "bundle id")?;
+    absolute(home)?;
+    let target = location.installation(store)?;
+    let (retiring, owned_dirs) = match collect_retiring_policies(bundle_id, location, &target) {
+        Ok(result) => result,
+        Err(PolicyCollectionError::Diagnostic(diagnostic)) => {
+            return Ok((
+                LoadoutRemovalInspection {
+                    location: location.clone(),
+                    retained_policies: Vec::new(),
+                    diagnostic: Some(diagnostic),
+                },
+                Vec::new(),
+                None,
+            ));
+        }
+        Err(PolicyCollectionError::Store(error)) => {
+            let path = error.path().unwrap_or(&location.root).to_owned();
+            let diagnostic = LoadoutDiagnostic::at("invalid-state", error.message(), &path);
+            return Ok((
+                LoadoutRemovalInspection {
+                    location: location.clone(),
+                    retained_policies: Vec::new(),
+                    diagnostic: Some(diagnostic),
+                },
+                Vec::new(),
+                Some(error),
+            ));
+        }
+    };
+    if retiring.is_empty() {
+        return Ok((
+            LoadoutRemovalInspection {
+                location: location.clone(),
+                retained_policies: Vec::new(),
+                diagnostic: None,
+            },
+            Vec::new(),
+            None,
+        ));
+    }
+    match scan_retained_policies(location, home, &retiring, &owned_dirs) {
+        Ok((retained_policies, preconditions)) => Ok((
+            LoadoutRemovalInspection {
+                location: location.clone(),
+                retained_policies,
+                diagnostic: None,
+            },
+            preconditions,
+            None,
+        )),
+        Err(diagnostic) => Ok((
+            LoadoutRemovalInspection {
+                location: location.clone(),
+                retained_policies: Vec::new(),
+                diagnostic: Some(diagnostic),
+            },
+            Vec::new(),
+            None,
+        )),
+    }
+}
+
+pub fn inspect_loadout_removal(
+    bundle_id: &str,
+    location: &LoadoutLocation,
+    store: Arc<dyn StateStore>,
+    home: &Path,
+) -> Result<LoadoutRemovalInspection, ValueError> {
+    let (inspection, _, _) = removal_guard_state(bundle_id, location, store, home)?;
+    Ok(inspection)
+}
+
+fn blocked_removal_preview(
+    bundle_id: &str,
+    location: &LoadoutLocation,
+    target: InstallationTarget,
+    replace_modified: bool,
+    error: TargetError,
+    diagnostic: LoadoutDiagnostic,
+) -> LoadoutPreview {
+    let mut lifecycle = LifecyclePreview::new(
+        bundle_id.to_owned(),
+        None,
+        RenderedBundle::empty(),
+        target,
+        Acquisition::Conflict,
+        replace_modified,
+        None,
+        None,
+        Vec::new(),
+        Some(error),
+    );
+    lifecycle.loadout_policy = Some(ActivationPolicy::Source(Vec::new()));
+    LoadoutPreview {
+        location: location.clone(),
+        lifecycle,
+        impact: Vec::new(),
+        diagnostic: Some(diagnostic),
+    }
+}
+
+pub fn preview_loadout_guarded_removal(
+    bundle_id: &str,
+    location: &LoadoutLocation,
+    store: Arc<dyn StateStore>,
+    home: &Path,
+    replace_modified: bool,
+) -> Result<LoadoutPreview, ValueError> {
+    validate_identifier(bundle_id, "bundle id")?;
+    absolute(home)?;
+    let target = location.installation(store.clone())?;
+    let rendered = RenderedBundle::with_notices([], [], [sync_notice(bundle_id)?], [])?;
+    let lifecycle = crate::lifecycle_impl::preview_loadout_source(
+        bundle_id,
+        None,
+        &rendered,
+        &target,
+        replace_modified,
+    )?;
+    if has_lifecycle_block(&lifecycle) {
+        let diagnostic = source_diagnostic(&lifecycle);
+        return Ok(LoadoutPreview {
+            location: location.clone(),
+            lifecycle,
+            impact: Vec::new(),
+            diagnostic,
+        });
+    }
+    let (inspection, preconditions, store_err) =
+        removal_guard_state(bundle_id, location, store, home)?;
+    if let Some(error) = store_err {
+        let path = error.path().unwrap_or(&location.root).to_owned();
+        let diagnostic = LoadoutDiagnostic::at("invalid-state", error.message(), &path);
+        return Ok(blocked_removal_preview(
+            bundle_id,
+            location,
+            target,
+            replace_modified,
+            error,
+            diagnostic,
+        ));
+    }
+    if let Some(first) = inspection.retained_policies.first() {
+        let message = format!(
+            "Skill policy for '{}' is still used by source '{}' in profile '{}'",
+            first.skill, first.source_name, first.profile
+        );
+        let diagnostic =
+            LoadoutDiagnostic::at("skill-policy-retained", &message, &first.skill_path);
+        let error = TargetError::new(
+            ErrorCode::Conflict,
+            &message,
+            Some(first.skill_path.clone()),
+            None,
+        );
+        return Ok(blocked_removal_preview(
+            bundle_id,
+            location,
+            target,
+            replace_modified,
+            error,
+            diagnostic,
+        ));
+    }
+    if let Some(diagnostic) = inspection.diagnostic {
+        let code = if diagnostic.code == "concurrent-change" {
+            ErrorCode::ConcurrentChange
+        } else {
+            ErrorCode::Unsupported
+        };
+        let error = TargetError::new(
+            code,
+            &diagnostic.message,
+            Some(diagnostic.path.clone()),
+            None,
+        );
+        return Ok(blocked_removal_preview(
+            bundle_id,
+            location,
+            target,
+            replace_modified,
+            error,
+            diagnostic,
+        ));
+    }
+    let lifecycle = lifecycle.with_read_preconditions(preconditions);
     let diagnostic = source_diagnostic(&lifecycle);
     Ok(LoadoutPreview {
         location: location.clone(),
