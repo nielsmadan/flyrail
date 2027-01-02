@@ -7,6 +7,16 @@ configuration bundle labels and shared format schema versions.
 Don't edit this file by hand or add an `Unreleased` section; `curtains` refuses to release while
 one is present.
 
+## 0.8.0 - 2027-01-02
+
+### Features
+
+- Add Loadout skill policy removal guard (#76)
+
+### Fixes
+
+- Canonicalize Loadout routing inputs on case-insensitive filesystems (#75)
+
 ## 0.7.1 - 2027-01-01
 
 ### Fixes
